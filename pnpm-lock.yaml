@@ -693,6 +693,9 @@ importers:
       open:
         specifier: ^10.2.0
         version: 10.2.0
+      playwright-core:
+        specifier: 1.61.1
+        version: 1.61.1
       ps-list:
         specifier: ^8.1.1
         version: 8.1.1

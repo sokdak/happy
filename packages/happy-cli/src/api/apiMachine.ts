@@ -123,6 +123,7 @@ export type ResumeFallback = z.infer<typeof ResumeFallbackSchema>;
 export type ResumeSessionOptions = { model?: string; permissionMode?: string; fallback?: ResumeFallback; fallbackReason?: string };
 
 type MachineRpcHandlers = {
+    sessionBrowser?: (request: unknown) => Promise<unknown>;
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
     resumeSession?: (sessionId: string, options?: ResumeSessionOptions) => Promise<SpawnSessionResult>;
     stopSession: (sessionId: string) => boolean;
@@ -157,6 +158,7 @@ export class ApiMachineClient {
     private reconnectTimeout: NodeJS.Timeout | null = null;
     private reconnectCapabilityHeld = false;
     private shutdownRequested = false;
+    private supportsSessionBrowser = false;
 
     constructor(
         private token: string,
@@ -176,12 +178,17 @@ export class ApiMachineClient {
     }
 
     setRPCHandlers({
+        sessionBrowser,
         spawnSession,
         resumeSession,
         stopSession,
         requestShutdown
     }: MachineRpcHandlers) {
         this.resumeSessionHandler = resumeSession ?? null;
+        if (sessionBrowser) {
+            this.rpcHandlerManager.registerHandler('session-browser', sessionBrowser);
+            this.supportsSessionBrowser = true;
+        }
 
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
@@ -519,6 +526,7 @@ export class ApiMachineClient {
             this.updateDaemonState((state) => ({
                 ...state,
                 status: 'running',
+                sessionBrowserVersion: this.supportsSessionBrowser ? 1 : undefined,
                 pid: process.pid,
                 httpPort: this.machine.daemonState?.httpPort,
                 startedAt: Date.now()

@@ -7,6 +7,18 @@ const item = (spans: { styles: string[]; text: string; url: string | null }[]) =
 });
 
 describe('parseMarkdown', () => {
+    it('links bare report paths and file URLs while retaining surrounding prose', () => {
+        expect(parseMarkdown('Report ./out/page.html and file:///tmp/report.html.')).toEqual([{
+            type: 'text',
+            content: [
+                { text: 'Report ', styles: [], url: null },
+                { text: './out/page.html', styles: [], url: './out/page.html' },
+                { text: ' and ', styles: [], url: null },
+                { text: 'file:///tmp/report.html', styles: [], url: 'file:///tmp/report.html' },
+                { text: '.', styles: [], url: null },
+            ],
+        }]);
+    });
     it('parses unordered lists across common markdown bullet markers and preserves clickable links', () => {
         const blocks = parseMarkdown([
             '* first item',

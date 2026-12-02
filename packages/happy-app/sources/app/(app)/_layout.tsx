@@ -150,6 +150,10 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="session/[id]/browser"
+                options={{ headerShown: true, headerTitle: t('sessionBrowser.title'), headerBackTitle: t('common.back') }}
+            />
+            <Stack.Screen
                 name="session/[id]/file"
                 options={{
                     headerShown: true,
