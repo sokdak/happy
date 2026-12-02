@@ -7,3 +7,4 @@ export * from './rigMetadata';
 export * from './deepseek';
 export * from './agy';
 export * from './sessionBrowser';
+export * from './filePreview';
