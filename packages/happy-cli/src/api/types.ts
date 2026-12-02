@@ -169,6 +169,7 @@ export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
  * Daemon state - dynamic runtime information (frequently updated)
  */
 export const DaemonStateSchema = z.object({
+  filePreviewVersion: z.literal(1).optional(),
   sessionBrowserVersion: z.number().optional(),
   status: z.union([
     z.enum(['running', 'shutting-down']),

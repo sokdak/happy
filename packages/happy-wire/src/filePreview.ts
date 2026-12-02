@@ -19,8 +19,13 @@ export const FilePreviewRequestSchema = z.discriminatedUnion('action', [
 ]);
 
 export type FilePreviewRequest = z.infer<typeof FilePreviewRequestSchema>;
+export const DaemonFilePreviewRequestSchema = z.object({
+    sessionId: z.string().min(1).max(256),
+    request: FilePreviewRequestSchema,
+});
+export type DaemonFilePreviewRequest = z.infer<typeof DaemonFilePreviewRequestSchema>;
 export type FilePreviewResponse =
     | { kind: 'inline'; content: string }
     | { kind: 'binary' }
     | { kind: 'chunk'; index: number; count: number; content: string; version: string; focusOffset?: number }
-    | { kind: 'error'; message: string; code?: 'changed' };
+    | { kind: 'error'; message: string; code?: 'changed' | 'session-unavailable' };

@@ -8,8 +8,8 @@ import { run as runRipgrep } from '@/modules/ripgrep/index';
 import { run as runDifftastic } from '@/modules/difftastic/index';
 import { RpcHandlerManager } from '../../api/rpc/RpcHandlerManager';
 import { validatePath, PathValidationResult } from './pathSecurity';
-import { FilePreviewRequestSchema, type FilePreviewResponse } from '@slopus/happy-wire';
-import { previewFile } from './filePreview';
+import type { FilePreviewRequest, FilePreviewResponse } from '@slopus/happy-wire';
+import { handleWorkspaceFilePreview } from './filePreview';
 
 const execAsync = promisify(exec);
 
@@ -29,12 +29,14 @@ interface BashResponse {
 
 interface ReadFileRequest {
     path: string;
+    preview?: FilePreviewRequest;
 }
 
 interface ReadFileResponse {
     success: boolean;
     content?: string; // base64 encoded
     error?: string;
+    preview?: FilePreviewResponse;
 }
 
 interface WriteFileRequest {
@@ -174,19 +176,11 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
             ? { valid: true, resolvedPath: resolve(targetPath) }
             : validatePath(targetPath, workingDirectory);
 
-    rpcHandlerManager.registerHandler<unknown, FilePreviewResponse>('readFilePreview', async data => {
-        const parsed = FilePreviewRequestSchema.safeParse(data);
-        if (!parsed.success) return { kind: 'error', message: 'Invalid file preview request.' };
-        const validation = checkPath(parsed.data.path);
-        if (!validation.resolvedPath || !validation.valid) {
-            return { kind: 'error', message: validation.error ?? 'Invalid file path.' };
-        }
-        try {
-            return await previewFile(validation.resolvedPath, workingDirectory, parsed.data);
-        } catch (error) {
-            return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file.' };
-        }
-    });
+    if (workingDirectory !== null) {
+        rpcHandlerManager.registerHandler<unknown, FilePreviewResponse>(
+            'readFilePreview', data => handleWorkspaceFilePreview(workingDirectory, data),
+        );
+    }
 
     // Shell command handler - executes commands in the default shell
     rpcHandlerManager.registerHandler<BashRequest, BashResponse>('bash', async (data) => {
@@ -277,6 +271,10 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
     // Read file handler - returns base64 encoded content
     rpcHandlerManager.registerHandler<ReadFileRequest, ReadFileResponse>('readFile', async (data) => {
         logger.debug('Read file request:', data.path);
+        if (data.preview !== undefined && workingDirectory !== null) {
+            const preview = await handleWorkspaceFilePreview(workingDirectory, { ...data.preview, path: data.path });
+            return { success: preview.kind !== 'error', preview };
+        }
 
         // Validate path is within working directory
         const validation = checkPath(data.path);

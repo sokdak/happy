@@ -52,7 +52,7 @@ async function prefetchFile(sessionId: string, sessionPath: string, file: GitFil
     const filePath = resolved?.absolutePath ?? file.fullPath;
     const gitDiffPath = resolved?.withinSessionRoot ? resolved.relativePath : null;
     const preview = Platform.OS === 'web'
-        ? await sessionFilePreview(sessionId, { action: 'open', path: filePath, inlineOnly: true })
+        ? await sessionFilePreview(sessionId, { action: 'open', path: filePath, inlineOnly: true }, { allowLegacyContent: false })
         : null;
     if (preview && preview.kind !== 'inline') return;
 

@@ -8,6 +8,8 @@ import { ApiClient } from '@/api/api';
 import { TrackedSession, SessionEncryptionData } from './types';
 import { MachineMetadata, DaemonState, Metadata } from '@/api/types';
 import { SessionBrowsers } from './browser/sessionBrowser';
+import { DaemonFilePreviewRequestSchema, type FilePreviewResponse } from '@slopus/happy-wire';
+import { handleWorkspaceFilePreview } from '@/modules/common/filePreview';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import { logger } from '@/ui/logger';
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
@@ -1056,6 +1058,16 @@ export async function startDaemon(): Promise<void> {
     const browsers = new SessionBrowsers(id => findTrackedSessionById(id)?.happySessionMetadataFromLocalWebhook?.path);
     apiMachine.setRPCHandlers({
       sessionBrowser: request => browsers.handle(request),
+      filePreview: async (raw): Promise<FilePreviewResponse> => {
+        const parsed = DaemonFilePreviewRequestSchema.safeParse(raw);
+        if (!parsed.success) return { kind: 'error', message: 'Invalid file preview request.' };
+        const { sessionId, request } = parsed.data;
+        const directory = findTrackedSessionById(sessionId)?.happySessionMetadataFromLocalWebhook?.path;
+        if (!directory) {
+          return { kind: 'error', code: 'session-unavailable', message: 'This daemon does not have the workspace for this session.' };
+        }
+        return handleWorkspaceFilePreview(directory, request);
+      },
       spawnSession,
       resumeSession,
       stopSession,
