@@ -10,7 +10,9 @@ import { Text } from '@/components/StyledText';
 import { Typography } from '@/constants/Typography';
 import { MarkdownView } from '@/components/markdown/MarkdownView';
 import { DiffChunk } from '@/components/diff/DiffChunk';
-import { sessionReadFile, sessionWriteFile } from '@/sync/ops';
+import { sessionFilePreview, sessionReadFile, sessionWriteFile } from '@/sync/ops';
+import type { FilePreviewResponse } from '@slopus/happy-wire';
+import PagedFilePreview from '@/components/PagedFilePreview';
 import { Modal } from '@/modal';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
@@ -29,6 +31,7 @@ type FileState =
     | { kind: 'loading' }
     | { kind: 'error'; message: string }
     | { kind: 'binary' }
+    | Extract<FilePreviewResponse, { kind: 'chunk' }>
     | { kind: 'loaded'; content: string; originalHash: string | null };
 
 function getFileLanguage(path: string): string | null {
@@ -110,6 +113,10 @@ function encodeStringToBase64(str: string): string {
 
 /** Read file and decode to string, returns null on failure */
 async function readFileContent(sessionId: string, filePath: string): Promise<string | null> {
+    if (Platform.OS === 'web') {
+        const preview = await sessionFilePreview(sessionId, { action: 'open', path: filePath, inlineOnly: true });
+        return preview.kind === 'inline' ? decodeUtf8Bytes(decodeBase64ToBytes(preview.content)) : null;
+    }
     const res = await sessionReadFile(sessionId, filePath);
     if (!res.success || !res.content) return null;
     try {
@@ -139,6 +146,7 @@ export const FileViewPanel = React.memo(function FileViewPanel({
     const [editContent, setEditContent] = React.useState('');
     const [isSaving, setIsSaving] = React.useState(false);
     const [displayMode, setDisplayMode] = React.useState<'edit' | 'preview'>('edit');
+    const [reload, reloadFile] = React.useReducer(n => n + 1, 0);
 
     // External change detection
     const [externalChange, setExternalChange] = React.useState<string | null>(null); // new content from device
@@ -164,11 +172,24 @@ export const FileViewPanel = React.memo(function FileViewPanel({
 
         (async () => {
             try {
-                const fileResponse = await sessionReadFile(sessionId, filePath);
+                const preview = Platform.OS === 'web'
+                    ? await sessionFilePreview(sessionId, { action: 'open', path: filePath })
+                    : null;
+                if (cancelled) return;
+                if (preview?.kind === 'chunk' || preview?.kind === 'binary') {
+                    setFileState(preview);
+                    return;
+                }
+                if (preview?.kind === 'error') {
+                    setFileState({ kind: 'error', message: preview.message });
+                    return;
+                }
+                const fileResponse = preview ? { success: true, content: preview.content, error: undefined }
+                    : await sessionReadFile(sessionId, filePath);
 
                 if (cancelled) return;
 
-                if (!fileResponse.success || !fileResponse.content) {
+                if (!fileResponse.success || fileResponse.content === undefined) {
                     setFileState({ kind: 'error', message: fileResponse.error || t('files.failedToRead') });
                     return;
                 }
@@ -194,6 +215,7 @@ export const FileViewPanel = React.memo(function FileViewPanel({
                 }
 
                 const hash = await computeSHA256(decodedContent);
+                if (cancelled) return;
                 setFileState({ kind: 'loaded', content: decodedContent, originalHash: hash });
                 setEditContent(decodedContent);
             } catch {
@@ -204,7 +226,7 @@ export const FileViewPanel = React.memo(function FileViewPanel({
         })();
 
         return () => { cancelled = true; };
-    }, [sessionId, filePath]);
+    }, [sessionId, filePath, reload]);
 
     // Poll for external changes every 5s
     React.useEffect(() => {
@@ -213,7 +235,7 @@ export const FileViewPanel = React.memo(function FileViewPanel({
 
         const interval = setInterval(async () => {
             const content = await readFileContent(sessionId, filePath);
-            if (!content) return;
+            if (content === null) return;
             const currentHash = await computeSHA256(content);
             if (currentHash !== originalHash) {
                 setExternalChange(content);
@@ -292,7 +314,11 @@ export const FileViewPanel = React.memo(function FileViewPanel({
         try {
             // Re-read to get current hash, then write
             const serverContent = await readFileContent(sessionId, filePath);
-            const currentHash = serverContent ? await computeSHA256(serverContent) : undefined;
+            if (serverContent === null) {
+                Modal.alert(t('common.error'), t('files.failedToRead'));
+                return;
+            }
+            const currentHash = await computeSHA256(serverContent);
 
             const base64 = encodeStringToBase64(editContent);
             const response = await sessionWriteFile(sessionId, filePath, base64, currentHash);
@@ -409,6 +435,9 @@ export const FileViewPanel = React.memo(function FileViewPanel({
                         {t('files.binaryFile')}
                     </Text>
                 </View>
+            ) : fileState.kind === 'chunk' ? (
+                <PagedFilePreview key={JSON.stringify([sessionId, filePath, reload])}
+                    sessionId={sessionId} filePath={filePath} initial={fileState} onReload={reloadFile} />
             ) : isMarkdown && displayMode === 'preview' ? (
                 <ScrollView
                     style={{ flex: 1 }}

@@ -10,7 +10,9 @@
  */
 
 import * as React from 'react';
-import { sessionReadFile, sessionBash } from '@/sync/ops';
+import { Platform } from 'react-native';
+import { sessionFilePreview, sessionReadFile, sessionBash } from '@/sync/ops';
+import { INLINE_FILE_PREVIEW_BYTES } from '@slopus/happy-wire';
 import { storage } from '@/sync/storage';
 import { resolveSessionFilePath } from '@/utils/sessionFileLinks';
 import { buildWorkingTreeGitDiffCommand } from '@/utils/gitDiffCommand';
@@ -49,6 +51,10 @@ async function prefetchFile(sessionId: string, sessionPath: string, file: GitFil
     const resolved = resolveSessionFilePath(file.fullPath, sessionPath);
     const filePath = resolved?.absolutePath ?? file.fullPath;
     const gitDiffPath = resolved?.withinSessionRoot ? resolved.relativePath : null;
+    const preview = Platform.OS === 'web'
+        ? await sessionFilePreview(sessionId, { action: 'open', path: filePath, inlineOnly: true })
+        : null;
+    if (preview && preview.kind !== 'inline') return;
 
     let diff: string | null = null;
 
@@ -61,7 +67,8 @@ async function prefetchFile(sessionId: string, sessionPath: string, file: GitFil
                 cwd: sessionPath,
                 timeout: 5000,
             });
-            if (diffResponse.success && diffResponse.stdout.trim()) {
+            if (diffResponse.success && (Platform.OS !== 'web' || diffResponse.stdout.length <= INLINE_FILE_PREVIEW_BYTES)
+                && diffResponse.stdout.trim()) {
                 diff = diffResponse.stdout;
             }
         } catch {
@@ -71,8 +78,8 @@ async function prefetchFile(sessionId: string, sessionPath: string, file: GitFil
 
     // Fetch file content
     try {
-        const response = await sessionReadFile(sessionId, filePath);
-        if (response.success && response.content) {
+        const response = preview ? { success: true, content: preview.content } : await sessionReadFile(sessionId, filePath);
+        if (response.success && response.content !== undefined) {
             let rawBytes: Uint8Array;
             let decodedContent: string;
             try {

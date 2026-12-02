@@ -4,7 +4,9 @@ import { useLocalSearchParams } from 'expo-router';
 import { Text } from '@/components/StyledText';
 import { SimpleSyntaxHighlighter } from '@/components/SimpleSyntaxHighlighter';
 import { Typography } from '@/constants/Typography';
-import { sessionReadFile, sessionBash } from '@/sync/ops';
+import { sessionReadFile, sessionFilePreview, sessionBash } from '@/sync/ops';
+import { INLINE_FILE_PREVIEW_BYTES, type FilePreviewResponse } from '@slopus/happy-wire';
+import PagedFilePreview from '@/components/PagedFilePreview';
 import { storage, useSessionFileCache } from '@/sync/storage';
 import { Modal } from '@/modal';
 import { useUnistyles, StyleSheet } from 'react-native-unistyles';
@@ -103,13 +105,17 @@ export default React.memo(function FileScreen() {
     const gitDiffPath = resolvedPath?.withinSessionRoot ? resolvedPath.relativePath : null;
 
     // Read from Zustand cache for instant rendering on revisit
-    const cached = useSessionFileCache(sessionId!, filePath);
+    const stored = useSessionFileCache(sessionId!, filePath);
+    const cached = (stored?.content?.length ?? 0) <= INLINE_FILE_PREVIEW_BYTES
+        && (stored?.diff?.length ?? 0) <= INLINE_FILE_PREVIEW_BYTES ? stored : null;
 
     const [fileContent, setFileContent] = React.useState<FileContent | null>(() => {
         if (!cached) return null;
         return { content: cached.content ?? '', encoding: 'utf8', isBinary: cached.isBinary };
     });
     const [diffContent, setDiffContent] = React.useState<string | null>(() => cached?.diff ?? null);
+    const [paged, setPaged] = React.useState<Extract<FilePreviewResponse, { kind: 'chunk' }> | null>(null);
+    const [reload, reloadFile] = React.useReducer(n => n + 1, 0);
     const [displayMode, setDisplayMode] = React.useState<'file' | 'diff'>('diff');
     const [isLoading, setIsLoading] = React.useState(!cached);
     const [error, setError] = React.useState<string | null>(null);
@@ -194,6 +200,7 @@ export default React.memo(function FileScreen() {
 
         const loadFile = async () => {
             try {
+                setPaged(null);
                 // Only show loading spinner if no cache
                 if (!cached) {
                     setIsLoading(true);
@@ -206,6 +213,27 @@ export default React.memo(function FileScreen() {
                         storage.getState().applyFileCache(sessionId!, filePath, '', null, true);
                         setIsLoading(false);
                     }
+                    return;
+                }
+
+                const preview = Platform.OS === 'web'
+                    ? await sessionFilePreview(sessionId, { action: 'open', path: filePath,
+                        line: requestedLine && requestedLine > 0 ? requestedLine : undefined })
+                    : null;
+                if (isCancelled) return;
+                if (preview?.kind === 'error') {
+                    setError(preview.message);
+                    return;
+                }
+                if (preview?.kind === 'binary') {
+                    setFileContent({ content: '', encoding: 'base64', isBinary: true });
+                    setDiffContent(null);
+                    return;
+                }
+                if (preview?.kind === 'chunk') {
+                    setPaged(preview);
+                    setFileContent(null);
+                    setDiffContent(null);
                     return;
                 }
 
@@ -223,7 +251,9 @@ export default React.memo(function FileScreen() {
                             timeout: 5000
                         });
 
-                        if (!isCancelled && diffResponse.success && diffResponse.stdout.trim()) {
+                        if (!isCancelled && diffResponse.success
+                            && (Platform.OS !== 'web' || diffResponse.stdout.length <= INLINE_FILE_PREVIEW_BYTES)
+                            && diffResponse.stdout.trim()) {
                             fetchedDiff = diffResponse.stdout;
                             setDiffContent(fetchedDiff);
                         }
@@ -232,10 +262,11 @@ export default React.memo(function FileScreen() {
                     }
                 }
 
-                const response = await sessionReadFile(sessionId, filePath);
+                const response = preview ? { success: true, content: preview.content, error: undefined }
+                    : await sessionReadFile(sessionId, filePath);
 
                 if (!isCancelled) {
-                    if (response.success && response.content) {
+                    if (response.success && response.content !== undefined) {
                         let rawBytes: Uint8Array;
                         let decodedContent: string;
                         try {
@@ -256,6 +287,7 @@ export default React.memo(function FileScreen() {
 
                         const content = isBinary ? '' : decodedContent;
                         setFileContent({ content, encoding: 'utf8', isBinary });
+                        setDiffContent(fetchedDiff);
                         storage.getState().applyFileCache(sessionId!, filePath, content, fetchedDiff, isBinary);
                     } else {
                         setError(response.error || 'Failed to read file');
@@ -278,7 +310,7 @@ export default React.memo(function FileScreen() {
         return () => {
             isCancelled = true;
         };
-    }, [filePath, gitDiffPath, isBinaryFile, sessionId, sessionPath]);
+    }, [filePath, gitDiffPath, isBinaryFile, sessionId, sessionPath, requestedLine, reload]);
 
     // Show error modal if there's an error
     React.useEffect(() => {
@@ -483,7 +515,8 @@ export default React.memo(function FileScreen() {
             )}
 
             {/* Content display */}
-            <ScrollView
+            {paged ? <PagedFilePreview key={JSON.stringify([sessionId, filePath, requestedLine, reload])}
+                sessionId={sessionId} filePath={filePath} initial={paged} onReload={reloadFile} /> : <ScrollView
                 ref={scrollViewRef}
                 style={{ flex: 1 }}
                 contentContainerStyle={{ padding: 16, maxWidth: layout.maxWidth, alignSelf: 'center', width: '100%' }}
@@ -516,7 +549,7 @@ export default React.memo(function FileScreen() {
                         {t('files.noChanges')}
                     </Text>
                 ) : null}
-            </ScrollView>
+            </ScrollView>}
         </View>
     );
 });

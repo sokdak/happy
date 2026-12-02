@@ -8,6 +8,8 @@ import { run as runRipgrep } from '@/modules/ripgrep/index';
 import { run as runDifftastic } from '@/modules/difftastic/index';
 import { RpcHandlerManager } from '../../api/rpc/RpcHandlerManager';
 import { validatePath, PathValidationResult } from './pathSecurity';
+import { FilePreviewRequestSchema, type FilePreviewResponse } from '@slopus/happy-wire';
+import { previewFile } from './filePreview';
 
 const execAsync = promisify(exec);
 
@@ -171,6 +173,20 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
         workingDirectory === null
             ? { valid: true, resolvedPath: resolve(targetPath) }
             : validatePath(targetPath, workingDirectory);
+
+    rpcHandlerManager.registerHandler<unknown, FilePreviewResponse>('readFilePreview', async data => {
+        const parsed = FilePreviewRequestSchema.safeParse(data);
+        if (!parsed.success) return { kind: 'error', message: 'Invalid file preview request.' };
+        const validation = checkPath(parsed.data.path);
+        if (!validation.resolvedPath || !validation.valid) {
+            return { kind: 'error', message: validation.error ?? 'Invalid file path.' };
+        }
+        try {
+            return await previewFile(validation.resolvedPath, workingDirectory, parsed.data);
+        } catch (error) {
+            return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file.' };
+        }
+    });
 
     // Shell command handler - executes commands in the default shell
     rpcHandlerManager.registerHandler<BashRequest, BashResponse>('bash', async (data) => {
