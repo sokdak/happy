@@ -4,12 +4,28 @@ import { isAbsolute, relative, sep } from 'node:path';
 import {
     FILE_PREVIEW_CHUNK_BYTES,
     INLINE_FILE_PREVIEW_BYTES,
+    FilePreviewRequestSchema,
     type FilePreviewRequest,
     type FilePreviewResponse,
 } from '@slopus/happy-wire';
+import { validatePath } from './pathSecurity';
 
 const CHUNK = FILE_PREVIEW_CHUNK_BYTES;
 const SCAN_BYTES = 256 * 1024;
+
+export async function handleWorkspaceFilePreview(directory: string, raw: unknown): Promise<FilePreviewResponse> {
+    const parsed = FilePreviewRequestSchema.safeParse(raw);
+    if (!parsed.success) return { kind: 'error', message: 'Invalid file preview request.' };
+    const path = validatePath(parsed.data.path, directory);
+    if (!path.valid || !path.resolvedPath) {
+        return { kind: 'error', message: path.error ?? 'Invalid file path.' };
+    }
+    try {
+        return await previewFile(path.resolvedPath, directory, parsed.data);
+    } catch (error) {
+        return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file.' };
+    }
+}
 
 async function read(handle: FileHandle, offset: number, length: number) {
     const buffer = Buffer.alloc(length);

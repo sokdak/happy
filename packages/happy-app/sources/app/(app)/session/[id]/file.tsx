@@ -237,60 +237,51 @@ export default React.memo(function FileScreen() {
                     return;
                 }
 
-                let fetchedDiff: string | null = null;
-
-                // Fetch git diff for the file (if in git repo)
-                const diffCommand = sessionPath && sessionId
-                    ? buildWorkingTreeGitDiffCommand(gitDiffPath, sessionPath)
-                    : null;
-                if (sessionPath && sessionId && diffCommand) {
-                    try {
-                        const diffResponse = await sessionBash(sessionId, {
-                            command: diffCommand,
-                            cwd: sessionPath,
-                            timeout: 5000
-                        });
-
-                        if (!isCancelled && diffResponse.success
-                            && (Platform.OS !== 'web' || diffResponse.stdout.length <= INLINE_FILE_PREVIEW_BYTES)
-                            && diffResponse.stdout.trim()) {
-                            fetchedDiff = diffResponse.stdout;
-                            setDiffContent(fetchedDiff);
-                        }
-                    } catch (diffError) {
-                        console.log('Could not fetch git diff:', diffError);
-                    }
-                }
-
                 const response = preview ? { success: true, content: preview.content, error: undefined }
                     : await sessionReadFile(sessionId, filePath);
 
-                if (!isCancelled) {
-                    if (response.success && response.content !== undefined) {
-                        let rawBytes: Uint8Array;
-                        let decodedContent: string;
-                        try {
-                            rawBytes = decodeBase64ToBytes(response.content);
-                            decodedContent = decodeUtf8Bytes(rawBytes);
-                        } catch (decodeError) {
-                            setFileContent({ content: '', encoding: 'base64', isBinary: true });
-                            storage.getState().applyFileCache(sessionId!, filePath, '', fetchedDiff, true);
-                            return;
-                        }
+                if (isCancelled) return;
+                if (!response.success || response.content === undefined) {
+                    setError(response.error || 'Failed to read file');
+                    return;
+                }
 
-                        const hasNullBytes = rawBytes.some((byte) => byte === 0);
-                        const nonPrintableCount = decodedContent.split('').filter(char => {
-                            const code = char.charCodeAt(0);
-                            return code < 32 && code !== 9 && code !== 10 && code !== 13;
-                        }).length;
-                        const isBinary = hasNullBytes || (nonPrintableCount / decodedContent.length > 0.1);
+                let rawBytes: Uint8Array;
+                let decodedContent: string;
+                try {
+                    rawBytes = decodeBase64ToBytes(response.content);
+                    decodedContent = decodeUtf8Bytes(rawBytes);
+                } catch {
+                    setDiffContent(null);
+                    setFileContent({ content: '', encoding: 'base64', isBinary: true });
+                    storage.getState().applyFileCache(sessionId, filePath, '', null, true);
+                    return;
+                }
 
-                        const content = isBinary ? '' : decodedContent;
-                        setFileContent({ content, encoding: 'utf8', isBinary });
-                        setDiffContent(fetchedDiff);
-                        storage.getState().applyFileCache(sessionId!, filePath, content, fetchedDiff, isBinary);
-                    } else {
-                        setError(response.error || 'Failed to read file');
+                const hasNullBytes = rawBytes.some((byte) => byte === 0);
+                const nonPrintableCount = decodedContent.split('').filter(char => {
+                    const code = char.charCodeAt(0);
+                    return code < 32 && code !== 9 && code !== 10 && code !== 13;
+                }).length;
+                const isBinary = hasNullBytes || (nonPrintableCount / decodedContent.length > 0.1);
+                const content = isBinary ? '' : decodedContent;
+                setFileContent({ content, encoding: 'utf8', isBinary });
+                setDiffContent(null);
+                storage.getState().applyFileCache(sessionId, filePath, content, null, isBinary);
+                setIsLoading(false);
+
+                // A daemon can provide the file after its session process has stopped.
+                // The optional diff must not hold the source view open waiting for that process.
+                const active = storage.getState().sessions[sessionId]?.active;
+                const diffCommand = !isBinary && sessionPath && active
+                    ? buildWorkingTreeGitDiffCommand(gitDiffPath, sessionPath)
+                    : null;
+                if (sessionPath && diffCommand) {
+                    const diff = await sessionBash(sessionId, { command: diffCommand, cwd: sessionPath, timeout: 5000 }).catch(() => null);
+                    if (!isCancelled && diff?.success && diff.stdout.trim()
+                        && (Platform.OS !== 'web' || diff.stdout.length <= INLINE_FILE_PREVIEW_BYTES)) {
+                        setDiffContent(diff.stdout);
+                        storage.getState().applyFileCache(sessionId, filePath, content, diff.stdout, false);
                     }
                 }
             } catch (error) {

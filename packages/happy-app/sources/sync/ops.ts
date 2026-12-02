@@ -21,7 +21,7 @@ import {
 import { rigComposerSetMode } from './rigComposer';
 import type { HappyAgentSpawnTarget } from './happyAgentSpawn';
 import { encodeBase64 } from '@/encryption/base64';
-import { INLINE_FILE_PREVIEW_BYTES, type FilePreviewRequest, type FilePreviewResponse } from '@slopus/happy-wire';
+import { INLINE_FILE_PREVIEW_BYTES, type DaemonFilePreviewRequest, type FilePreviewRequest, type FilePreviewResponse } from '@slopus/happy-wire';
 
 export type { SessionAgentModesPatch };
 
@@ -85,6 +85,7 @@ interface SessionReadFileResponse {
     success: boolean;
     content?: string; // base64 encoded
     error?: string;
+    preview?: FilePreviewResponse;
 }
 
 // Write file operation types
@@ -1035,43 +1036,56 @@ export async function sessionReadFile(sessionId: string, path: string): Promise<
     }
 }
 
-export async function sessionFilePreview(sessionId: string, request: FilePreviewRequest): Promise<FilePreviewResponse> {
-    const metadata = storage.getState().sessions[sessionId]?.metadata;
+export async function sessionFilePreview(
+    sessionId: string,
+    request: FilePreviewRequest,
+    options?: { allowLegacyContent?: boolean },
+): Promise<FilePreviewResponse> {
+    const state = storage.getState();
+    const metadata = state.sessions[sessionId]?.metadata;
     if (!rigCanReadFiles(metadata)) return { kind: 'error', message: 'File reading is not available for this session' };
 
-    try {
-        if (!isRigMetadata(metadata) || rigHasRpcMethod(metadata, 'readFilePreview')) {
-            const response = await apiSocket.sessionRPC<FilePreviewResponse | { error: string }, FilePreviewRequest>(
-                sessionId, 'readFilePreview', request,
+    const machine = metadata?.machineId ? state.machines?.[metadata.machineId] : undefined;
+    if (!isRigMetadata(metadata) && machine?.active && machine.daemonState?.filePreviewVersion === 1) {
+        try {
+            const preview = await apiSocket.machineRPC<FilePreviewResponse, DaemonFilePreviewRequest>(
+                machine.id, 'session-file-preview', { sessionId, request },
             );
-            if ('kind' in response) return response;
-            if (response.error !== 'Method not found') return { kind: 'error', message: response.error };
-        }
-    } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'RPC method not available') {
-            return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file' };
+            if (preview.kind !== 'error' || preview.code !== 'session-unavailable') return preview;
+        } catch (error) {
+            if (!(error instanceof Error) || error.message !== 'RPC method not available') {
+                return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file' };
+            }
         }
     }
 
-    // Legacy sessions can still read small files after checking their size with listDirectory.
-    const normalPath = request.path.replace(/\\/g, '/');
-    const separator = normalPath.lastIndexOf('/');
-    const directory = separator === -1 ? '.' : normalPath.slice(0, separator) || '/';
-    const parent = /^[A-Za-z]:$/.test(directory) ? directory + '/' : directory;
-    const basename = normalPath.slice(separator + 1);
-    const unsupported = { kind: 'error', message: 'This session does not support reading large files in parts. Update the CLI and reopen the session.' } as const;
-    if (request.action === 'chunk') return unsupported;
-    const listed = await sessionListDirectory(sessionId, parent);
-    const entry = listed.entries?.find(file => file.name === basename);
-    if (typeof entry?.size !== 'number' || entry.size > INLINE_FILE_PREVIEW_BYTES) return unsupported;
-    const response = await sessionReadFile(sessionId, request.path);
-    if (response.content !== undefined && response.success) {
-        if (response.content.length <= Math.ceil(INLINE_FILE_PREVIEW_BYTES / 3) * 4) {
-            return { kind: 'inline', content: response.content };
+    try {
+        if (isRigMetadata(metadata) && rigHasRpcMethod(metadata, 'readFilePreview')) {
+            return await apiSocket.sessionRPC<FilePreviewResponse, FilePreviewRequest>(
+                sessionId, 'readFilePreview', request,
+            );
         }
-        return unsupported;
+        const unsupported = { kind: 'error', message: 'This session does not support reading large files in parts. Update the CLI and reopen the session.' } as const;
+        const legacyRig = isRigMetadata(metadata);
+        if (options?.allowLegacyContent === false || (legacyRig && request.action === 'chunk')) return unsupported;
+
+        // The existing method is available on older sessions too. Older registered
+        // handlers ignore the optional preview request and return their normal content.
+        const response = legacyRig
+            ? await sessionReadFile(sessionId, request.path)
+            : await apiSocket.sessionRPC<SessionReadFileResponse, SessionReadFileRequest & { preview: FilePreviewRequest }>(
+                sessionId, 'readFile', { path: request.path, preview: request },
+            );
+        if (response.preview) return response.preview;
+        if (response.success && response.content !== undefined) {
+            return request.action === 'open' && response.content.length <= Math.ceil(INLINE_FILE_PREVIEW_BYTES / 3) * 4
+                ? { kind: 'inline', content: response.content }
+                : unsupported;
+        }
+        return { kind: 'error', message: response.error ?? 'Failed to read file' };
+    } catch (error) {
+        return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file' };
     }
-    return { kind: 'error', message: response.error ?? 'Failed to read file' };
 }
 
 /**

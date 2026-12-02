@@ -124,6 +124,7 @@ export type ResumeSessionOptions = { model?: string; permissionMode?: string; fa
 
 type MachineRpcHandlers = {
     sessionBrowser?: (request: unknown) => Promise<unknown>;
+    filePreview?: (request: unknown) => Promise<unknown>;
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
     resumeSession?: (sessionId: string, options?: ResumeSessionOptions) => Promise<SpawnSessionResult>;
     stopSession: (sessionId: string) => boolean;
@@ -159,6 +160,7 @@ export class ApiMachineClient {
     private reconnectCapabilityHeld = false;
     private shutdownRequested = false;
     private supportsSessionBrowser = false;
+    private supportsFilePreview = false;
 
     constructor(
         private token: string,
@@ -179,6 +181,7 @@ export class ApiMachineClient {
 
     setRPCHandlers({
         sessionBrowser,
+        filePreview,
         spawnSession,
         resumeSession,
         stopSession,
@@ -188,6 +191,10 @@ export class ApiMachineClient {
         if (sessionBrowser) {
             this.rpcHandlerManager.registerHandler('session-browser', sessionBrowser);
             this.supportsSessionBrowser = true;
+        }
+        if (filePreview) {
+            this.rpcHandlerManager.registerHandler('session-file-preview', filePreview);
+            this.supportsFilePreview = true;
         }
 
         // Register spawn session handler
@@ -527,6 +534,7 @@ export class ApiMachineClient {
                 ...state,
                 status: 'running',
                 sessionBrowserVersion: this.supportsSessionBrowser ? 1 : undefined,
+                filePreviewVersion: this.supportsFilePreview ? 1 : undefined,
                 pid: process.pid,
                 httpPort: this.machine.daemonState?.httpPort,
                 startedAt: Date.now()
