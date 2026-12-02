@@ -15,6 +15,18 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const en = {
+    sessionBrowser: {
+        title: 'Session browser',
+        openLink: 'Open link',
+        thisDevice: 'This device',
+        sessionPC: 'Session PC',
+        reopen: 'Open the link again from the conversation.',
+        noMachine: 'The session PC is unavailable.',
+        offline: 'The session PC is offline.',
+        upgrade: 'Update the Happy CLI on the session PC and restart its daemon.',
+        typeText: 'Text for the selected field',
+        insert: 'Insert',
+    },
     voiceStatusBar: {
         tapToEnd: 'tap to end',
         connecting: 'Connecting…',

@@ -17,6 +17,18 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const zhHant: TranslationStructure = {
+    sessionBrowser: {
+        title: '工作階段瀏覽器',
+        openLink: '開啟連結',
+        thisDevice: '這部裝置',
+        sessionPC: '工作階段電腦',
+        reopen: '請從對話中重新開啟連結。',
+        noMachine: '工作階段電腦無法使用。',
+        offline: '工作階段電腦已離線。',
+        upgrade: '請更新工作階段電腦上的 Happy CLI 並重新啟動常駐程式。',
+        typeText: '要輸入所選欄位的文字',
+        insert: '插入',
+    },
     voiceStatusBar: {
         tapToEnd: '點按結束',
         connecting: '連接中…',

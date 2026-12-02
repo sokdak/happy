@@ -40,17 +40,20 @@ function countChar(value: string, ch: string): number {
 }
 
 function pushTextWithAutoLinks(spans: MarkdownSpan[], text: string, styles: SpanStyle[]) {
-    const urlPattern = /https?:\/\/[^\s<]+/g;
+    // A bare report path needs a path prefix. Filenames with spaces can use a Markdown link.
+    const urlPattern = /(?:https?|file):\/\/[^\s<]+|(?:^|\s)((?:\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\/)[^\s<]*?\.html?)(?=[),;.!?]*(?:\s|$))/gi;
     let lastIndex = 0;
     let match: RegExpExecArray | null;
 
     while ((match = urlPattern.exec(text)) !== null) {
-        const plainText = text.slice(lastIndex, match.index);
+        const rawTarget = match[1] ?? match[0];
+        const start = match.index + match[0].length - rawTarget.length;
+        const plainText = text.slice(lastIndex, start);
         if (plainText) {
             pushSpan(spans, { styles, text: plainText, url: null });
         }
 
-        let url = match[0];
+        let url = rawTarget;
         let trailing = '';
         const openParens = countChar(url, '(');
         let closeParens = countChar(url, ')');

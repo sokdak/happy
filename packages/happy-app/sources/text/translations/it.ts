@@ -15,6 +15,18 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
  * Must match the exact structure of the English translations
  */
 export const it: TranslationStructure = {
+    sessionBrowser: {
+        title: 'Browser della sessione',
+        openLink: 'Apri link',
+        thisDevice: 'Questo dispositivo',
+        sessionPC: 'PC della sessione',
+        reopen: 'Riapri il link dalla conversazione.',
+        noMachine: 'Il PC della sessione non è disponibile.',
+        offline: 'Il PC della sessione è offline.',
+        upgrade: 'Aggiorna la CLI di Happy sul PC della sessione e riavvia il demone.',
+        typeText: 'Testo per il campo selezionato',
+        insert: 'Inserisci',
+    },
     voiceStatusBar: {
         tapToEnd: 'tocca per terminare',
         connecting: 'Connessione…',

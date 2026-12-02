@@ -26,6 +26,18 @@ function plural({ count, one, few, many }: { count: number; one: string; few: st
  * Must match the exact structure of the English translations
  */
 export const pl: TranslationStructure = {
+    sessionBrowser: {
+        title: 'Przeglądarka sesji',
+        openLink: 'Otwórz link',
+        thisDevice: 'To urządzenie',
+        sessionPC: 'Komputer sesji',
+        reopen: 'Otwórz link ponownie z rozmowy.',
+        noMachine: 'Komputer sesji jest niedostępny.',
+        offline: 'Komputer sesji jest offline.',
+        upgrade: 'Zaktualizuj Happy CLI na komputerze sesji i uruchom ponownie demona.',
+        typeText: 'Tekst do zaznaczonego pola',
+        insert: 'Wstaw',
+    },
     voiceStatusBar: {
         tapToEnd: 'dotknij, aby zakończyć',
         connecting: 'Łączenie…',

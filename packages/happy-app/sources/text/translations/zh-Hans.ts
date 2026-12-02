@@ -17,6 +17,18 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const zhHans: TranslationStructure = {
+    sessionBrowser: {
+        title: '会话浏览器',
+        openLink: '打开链接',
+        thisDevice: '此设备',
+        sessionPC: '会话电脑',
+        reopen: '请从对话中重新打开链接。',
+        noMachine: '会话电脑不可用。',
+        offline: '会话电脑已离线。',
+        upgrade: '请更新会话电脑上的 Happy CLI 并重启守护进程。',
+        typeText: '在选定字段中输入的文本',
+        insert: '插入',
+    },
     voiceStatusBar: {
         tapToEnd: '点按结束',
         connecting: '连接中…',

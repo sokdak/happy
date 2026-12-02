@@ -7,6 +7,7 @@ import { resolveDeepSeekOptions } from '@/deepseek/options';
 import { ApiClient } from '@/api/api';
 import { TrackedSession, SessionEncryptionData } from './types';
 import { MachineMetadata, DaemonState, Metadata } from '@/api/types';
+import { SessionBrowsers } from './browser/sessionBrowser';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import { logger } from '@/ui/logger';
 import { authAndSetupMachineIfNeeded } from '@/ui/auth';
@@ -1052,7 +1053,9 @@ export async function startDaemon(): Promise<void> {
     connectionReady = () => apiMachine.isReady();
 
     // Set RPC handlers
+    const browsers = new SessionBrowsers(id => findTrackedSessionById(id)?.happySessionMetadataFromLocalWebhook?.path);
     apiMachine.setRPCHandlers({
+      sessionBrowser: request => browsers.handle(request),
       spawnSession,
       resumeSession,
       stopSession,
@@ -1128,6 +1131,7 @@ export async function startDaemon(): Promise<void> {
           logger.debug('[DAEMON RUN] Failed to spawn new daemon, this is quite likely to happen during integration tests as we are cleaning out dist/ directory', error);
         }
 
+        await browsers.closeAll();
         process.exit(0);
       }
 
@@ -1182,6 +1186,7 @@ export async function startDaemon(): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       apiMachine.shutdown();
+      await browsers.closeAll();
       await stopControlServer();
       await cleanupDaemonState();
       await stopCaffeinate();

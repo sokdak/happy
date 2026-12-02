@@ -18,6 +18,18 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const ja: TranslationStructure = {
+    sessionBrowser: {
+        title: 'セッションブラウザー',
+        openLink: 'リンクを開く',
+        thisDevice: 'この端末',
+        sessionPC: 'セッションの PC',
+        reopen: '会話からもう一度リンクを開いてください。',
+        noMachine: 'セッションの PC を利用できません。',
+        offline: 'セッションの PC はオフラインです。',
+        upgrade: 'セッションの PC で Happy CLI を更新し、デーモンを再起動してください。',
+        typeText: '選択した欄に入力するテキスト',
+        insert: '入力',
+    },
     voiceStatusBar: {
         tapToEnd: 'タップして終了',
         connecting: '接続中…',

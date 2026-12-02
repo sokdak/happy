@@ -21,11 +21,13 @@ import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { MermaidRenderer } from './MermaidRenderer';
 import { t } from '@/text';
-import { isFileMarkdownLink, isHttpMarkdownLink, parseFileMarkdownLink } from './linkUtils';
+import { isFileMarkdownLink, isLoopbackMarkdownLink, isHttpMarkdownLink, parseFileMarkdownLink } from './linkUtils';
+import { createSessionBrowserRoute } from '@/utils/sessionBrowserLinks';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 import { buildSessionFileRoute } from '@/utils/sessionFileLinks';
 
-// Option type for callback
+const SessionRootContext = React.createContext<string | null>(null);
+
 export type Option = {
     title: string;
 };
@@ -51,21 +53,39 @@ export const MarkdownView = React.memo((props: {
     const selectable = Platform.OS === 'web' || !(markdownCopyV2 || props.externalCopyHandler);
     const router = useRouter();
     const canOpenFileLinks = Boolean(props.sessionId);
+    const sessionRoot = storage(state => props.sessionId ? state.sessions[props.sessionId]?.metadata?.path ?? null : null);
 
     const handleLinkPress = React.useCallback((url: string) => {
         if (isHttpMarkdownLink(url)) {
-            void openExternalUrl(url);
+            const sessionId = props.sessionId;
+            if (Platform.OS !== 'web' || !sessionId) {
+                void openExternalUrl(url);
+                return;
+            }
+            const openOnMachine = () => router.push(createSessionBrowserRoute(sessionId, { kind: 'url', url }));
+            if (isLoopbackMarkdownLink(url)) {
+                openOnMachine();
+            } else {
+                Modal.alert(t('sessionBrowser.openLink'), url, [
+                    { text: t('sessionBrowser.thisDevice'), onPress: () => { void openExternalUrl(url); } },
+                    { text: t('sessionBrowser.sessionPC'), onPress: openOnMachine },
+                    { text: t('common.cancel'), style: 'cancel' },
+                ]);
+            }
             return;
         }
         if (!props.sessionId) {
             return;
         }
-        const sessionRoot = storage.getState()?.sessions?.[props.sessionId]?.metadata?.path ?? null;
         const fileLink = parseFileMarkdownLink(url, sessionRoot);
         if (fileLink) {
+            if (Platform.OS === 'web' && fileLink.line === null && /\.html?$/i.test(fileLink.path)) {
+                router.push(createSessionBrowserRoute(props.sessionId, { kind: 'html', path: fileLink.absolutePath }));
+                return;
+            }
             router.push(buildSessionFileRoute(props.sessionId, fileLink));
         }
-    }, [props.sessionId, router]);
+    }, [props.sessionId, router, sessionRoot]);
 
     const handleLongPress = React.useCallback(() => {
         try {
@@ -78,13 +98,15 @@ export const MarkdownView = React.memo((props: {
     }, [props.markdown, router]);
 
     const renderContent = () => (
-        <RenderMarkdownBlocks
-            blocks={blocks}
-            selectable={selectable}
-            canOpenFileLinks={canOpenFileLinks}
-            onLinkPress={handleLinkPress}
-            onOptionPress={props.onOptionPress}
-        />
+        <SessionRootContext.Provider value={sessionRoot}>
+            <RenderMarkdownBlocks
+                blocks={blocks}
+                selectable={selectable}
+                canOpenFileLinks={canOpenFileLinks}
+                onLinkPress={handleLinkPress}
+                onOptionPress={props.onOptionPress}
+            />
+        </SessionRootContext.Provider>
     );
 
     if (props.externalCopyHandler || !markdownCopyV2) {
@@ -450,12 +472,18 @@ function RenderOptionsBlock(props: {
 }
 
 function RenderSpans(props: RenderSpanProps) {
+    const sessionRoot = React.useContext(SessionRootContext);
     return (<>
         {props.spans.map((span, index) => {
             const spanStyles = span.styles.map(s => (s === 'code' && props.inHeader ? style.headerCode : style[s]));
-            if (span.url) {
-                const isExternalLink = isHttpMarkdownLink(span.url);
-                const isFileLink = !isExternalLink && isFileMarkdownLink(span.url);
+            // Agent replies often put a standalone URL or report path in inline code.
+            const codeTarget = props.canOpenFileLinks && span.styles.includes('code')
+                && (/^(?:https?|file):\/\/\S+$/i.test(span.text) || /\.html?$/i.test(span.text))
+                ? span.text : null;
+            const url = span.url ?? codeTarget;
+            if (url) {
+                const isExternalLink = isHttpMarkdownLink(url);
+                const isFileLink = !isExternalLink && isFileMarkdownLink(url, sessionRoot);
                 const isInteractiveLink = isExternalLink || (isFileLink && props.canOpenFileLinks);
                 const linkStyle = isExternalLink
                     ? style.link
@@ -468,9 +496,9 @@ function RenderSpans(props: RenderSpanProps) {
                         selectable={props.selectable}
                         accessibilityRole={isInteractiveLink ? 'link' : undefined}
                         style={[props.baseStyle, spanStyles, linkStyle]}
-                        {...(isInteractiveLink && Platform.OS === 'web' ? { onClick: () => props.onLinkPress(span.url!) } as any : {})}
+                        {...(isInteractiveLink && Platform.OS === 'web' ? { onClick: () => props.onLinkPress(url) } as any : {})}
                         onPress={isInteractiveLink && Platform.OS !== 'web'
-                            ? () => props.onLinkPress(span.url!)
+                            ? () => props.onLinkPress(url)
                             : undefined}
                     >
                         {span.text}
