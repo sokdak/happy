@@ -2386,13 +2386,19 @@ function NewSessionScreen() {
             )}
             {useDesktopSidebarLayout ? (
                 <View style={styles.desktopShell}>
-                    {Platform.OS === 'web' && activePicker && (
+                    {Platform.OS === 'web' && activePicker && sidebarLayout.showSidebar && (
                         <Pressable
                             style={styles.clickAwayBackdrop}
                             onPress={closePicker}
                         />
                     )}
                     <View style={styles.desktopMain}>
+                        {Platform.OS === 'web' && activePicker && !sidebarLayout.showSidebar && (
+                            <Pressable
+                                style={styles.clickAwayBackdrop}
+                                onPress={closePicker}
+                            />
+                        )}
                         {!sidebarLayout.showSidebar && (
                             <View style={[styles.inlineConfigWrap, styles.desktopInlineConfigWrap]}>
                                 {configContent}
