@@ -12,6 +12,7 @@ import {
 } from '@/components/modelModeOptions';
 import { getSuggestions } from '@/components/autocomplete/suggestions';
 import { ChatHeaderView } from '@/components/ChatHeaderView';
+import { RightSidebarToggle } from '@/components/RightSidebarToggle';
 import { PendingChatPlaceholder } from '@/components/PendingChatPlaceholder';
 import { WorktreeTabStrip, WORKTREE_TAB_STRIP_HEIGHT } from '@/components/WorktreeTabStrip';
 import { useProjectWorktreeSummary } from '@/hooks/useProjectWorktree';
@@ -30,7 +31,7 @@ import { getCurrentVoiceConversationId, getCurrentVoiceSessionDurationSeconds, s
 import { sessionAbort, sessionCancelCommunication, sessionGoalAction, sessionSetAgentModes, spawnSideChat, sessionKill, sessionArchive } from '@/sync/ops';
 import { dismissPendingChat, getPendingChat, setPendingChatDraft, submitPendingChat, usePendingChat, type PendingChat } from '@/sync/pendingChats';
 import { claimComposerFocus } from '@/utils/composerFocus';
-import { storage, useIsDataReady, useLocalSetting, useRealtimeStatus, useSessionGitStatus, useSessionMessages, useSessionPendingCommunications, useSessionAvatar, useSessionUsage, useSetting, useSideChatSessions } from '@/sync/storage';
+import { storage, useIsDataReady, useLocalSetting, useLocalSettingMutable, useRealtimeStatus, useSessionGitStatus, useSessionMessages, useSessionPendingCommunications, useSessionAvatar, useSessionUsage, useSetting, useSideChatSessions } from '@/sync/storage';
 import { useSession } from '@/sync/storage';
 import { getSessionForkSource } from '@/utils/sessionFork';
 import { useHappyAction } from '@/hooks/useHappyAction';
@@ -158,6 +159,7 @@ export const SessionView = React.memo((props: { id: string }) => {
     });
     const fileDiffsSidebarEnabled = useSetting('fileDiffsSidebar');
     const zenMode = useLocalSetting('zenMode');
+    const [rightSidebarCollapsed, setRightSidebarCollapsed] = useLocalSettingMutable('rightSidebarCollapsed');
     const [headerBackdropVisible, setHeaderBackdropVisible] = React.useState(false);
 
     React.useEffect(() => {
@@ -179,11 +181,12 @@ export const SessionView = React.memo((props: { id: string }) => {
     const openWorkflowMonitor = React.useCallback(() => {
         if (!sessionId) return;
         if (resolveWorkflowOpenTarget(canShowWorkflowContextPanel, zenMode) === 'context-panel') {
+            setRightSidebarCollapsed(false);
             setOpenedWorkflowSessionId(sessionId);
         } else {
             router.push(`/session/${sessionId}/workflows`);
         }
-    }, [canShowWorkflowContextPanel, router, sessionId, zenMode]);
+    }, [canShowWorkflowContextPanel, router, sessionId, setRightSidebarCollapsed, zenMode]);
     const closeWorkflowMonitor = React.useCallback(() => {
         setOpenedWorkflowSessionId(null);
     }, []);
@@ -240,6 +243,7 @@ export const SessionView = React.memo((props: { id: string }) => {
         canUseContextPanel: canShowWorkflowContextPanel,
         showFilesSidebar,
         zenMode,
+        rightSidebarCollapsed,
     });
     const hasDesktopContextArea = canShowSidebar || canShowWorkflowContextPanel;
 
@@ -516,8 +520,13 @@ export const SessionView = React.memo((props: { id: string }) => {
     const workflowBadge = activeWorkflows.length > 0
         ? <WorkflowActivityBadge count={activeWorkflows.length} onPress={openWorkflowMonitor} />
         : null;
+    const canToggleRightSidebar = canShowSidebar
+        || (canShowWorkflowContextPanel && openedWorkflowSessionId === sessionId && activeWorkflows.length > 0);
+    const rightSidebarToggle = canToggleRightSidebar && !zenMode
+        ? <RightSidebarToggle collapsed={rightSidebarCollapsed} onPress={() => setRightSidebarCollapsed(!rightSidebarCollapsed)} />
+        : null;
     const contextualHeaderRight = (diffViewOpen || !!fileViewPath) ? headerRightSlot : avatarHeaderRight;
-    const composedHeaderRight = workflowBadge || contextualHeaderRight || desktopActionsHeaderRight
+    const composedHeaderRight = workflowBadge || contextualHeaderRight || desktopActionsHeaderRight || rightSidebarToggle
         ? (
             <View
                 style={{
@@ -529,6 +538,7 @@ export const SessionView = React.memo((props: { id: string }) => {
                 {workflowBadge}
                 {contextualHeaderRight}
                 {desktopActionsHeaderRight}
+                {rightSidebarToggle}
             </View>
         )
         : null;
@@ -701,7 +711,17 @@ export const SessionView = React.memo((props: { id: string }) => {
                     </View>
                 )}
             </View>
-            <Animated.View style={[{ minWidth: 0, alignSelf: 'stretch' }, animatedSidebarStyle]}>
+            <Animated.View
+                pointerEvents={showContextPanel ? 'auto' : 'none'}
+                accessibilityElementsHidden={!showContextPanel}
+                importantForAccessibility={showContextPanel ? 'auto' : 'no-hide-descendants'}
+                aria-hidden={!showContextPanel}
+                style={[
+                    { minWidth: 0, alignSelf: 'stretch' },
+                    animatedSidebarStyle,
+                    Platform.OS === 'web' ? { visibility: showContextPanel ? 'visible' : 'hidden' } as any : null,
+                ]}
+            >
                 <View style={{ width: sidebarWidth, flex: 1 }}>
                     {canShowSidebar && (
                         <View

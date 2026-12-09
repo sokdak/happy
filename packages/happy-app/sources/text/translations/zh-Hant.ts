@@ -602,6 +602,8 @@ export const zhHant: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: '收合右側邊欄',
+        expandRightSidebar: '展開右側邊欄',
         sessionsTitle: 'Happy',
         showArchived: '顯示已封存',
         hideArchived: '隱藏已封存',

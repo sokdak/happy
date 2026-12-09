@@ -636,6 +636,8 @@ export const en = {
     },
 
     sidebar: {
+        collapseRightSidebar: 'Collapse right sidebar',
+        expandRightSidebar: 'Expand right sidebar',
         sessionsTitle: 'Happy',
         showArchived: 'Show archived',
         hideArchived: 'Hide archived',

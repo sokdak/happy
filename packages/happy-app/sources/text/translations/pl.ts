@@ -618,6 +618,8 @@ export const pl: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: 'Zwiń prawy panel boczny',
+        expandRightSidebar: 'Rozwiń prawy panel boczny',
         sessionsTitle: 'Happy',
         showArchived: 'Pokaż zarchiwizowane',
         hideArchived: 'Ukryj zarchiwizowane',

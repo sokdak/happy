@@ -156,6 +156,47 @@ describe('workflowModel', () => {
         });
     });
 
+    it('collapses the entire context area and restores the selected workflow without changing its open state', () => {
+        const options = {
+            openedWorkflowSessionId: 'session-a',
+            sessionId: 'session-a',
+            activeCount: 1,
+            canUseContextPanel: true,
+            showFilesSidebar: true,
+            zenMode: false,
+        };
+
+        expect(getWorkflowContextPresentation({ ...options, rightSidebarCollapsed: true })).toEqual({
+            workflowPanelOpen: true,
+            showWorkflowPanel: false,
+            showContextPanel: false,
+            filesSidebarInteractionEnabled: false,
+        });
+        expect(getWorkflowContextPresentation({ ...options, rightSidebarCollapsed: false })).toEqual({
+            workflowPanelOpen: true,
+            showWorkflowPanel: true,
+            showContextPanel: true,
+            filesSidebarInteractionEnabled: false,
+        });
+    });
+
+    it('keeps Files hidden after the last workflow ends while the sidebar is collapsed', () => {
+        expect(getWorkflowContextPresentation({
+            openedWorkflowSessionId: 'session-a',
+            sessionId: 'session-a',
+            activeCount: 0,
+            canUseContextPanel: true,
+            showFilesSidebar: true,
+            zenMode: false,
+            rightSidebarCollapsed: true,
+        })).toEqual({
+            workflowPanelOpen: false,
+            showWorkflowPanel: false,
+            showContextPanel: false,
+            filesSidebarInteractionEnabled: false,
+        });
+    });
+
     it('normalizes route session ids without constructing invalid hrefs', () => {
         expect(normalizeWorkflowSessionId('session-a')).toBe('session-a');
         expect(normalizeWorkflowSessionId(['session-a', 'session-b'])).toBe('session-a');
