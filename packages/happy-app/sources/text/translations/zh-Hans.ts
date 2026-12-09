@@ -603,6 +603,8 @@ export const zhHans: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: '收起右侧边栏',
+        expandRightSidebar: '展开右侧边栏',
         sessionsTitle: 'Happy',
         showArchived: '显示已归档',
         hideArchived: '隐藏已归档',

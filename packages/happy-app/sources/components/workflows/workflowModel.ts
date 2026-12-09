@@ -32,6 +32,7 @@ export interface WorkflowContextPresentationOptions {
     canUseContextPanel: boolean;
     showFilesSidebar: boolean;
     zenMode: boolean;
+    rightSidebarCollapsed?: boolean;
 }
 
 export function selectActiveWorkflows(
@@ -99,13 +100,15 @@ export function getWorkflowContextPresentation(
         && options.activeCount > 0;
     const showWorkflowPanel = options.canUseContextPanel
         && workflowPanelOpen
-        && !options.zenMode;
+        && !options.zenMode
+        && !options.rightSidebarCollapsed;
+    const showFilesSidebar = options.showFilesSidebar && !options.rightSidebarCollapsed;
 
     return {
         workflowPanelOpen,
         showWorkflowPanel,
-        showContextPanel: showWorkflowPanel || options.showFilesSidebar,
-        filesSidebarInteractionEnabled: options.showFilesSidebar && !showWorkflowPanel,
+        showContextPanel: showWorkflowPanel || showFilesSidebar,
+        filesSidebarInteractionEnabled: showFilesSidebar && !showWorkflowPanel,
     };
 }
 

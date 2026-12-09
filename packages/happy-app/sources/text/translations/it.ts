@@ -600,6 +600,8 @@ export const it: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: 'Comprimi la barra laterale destra',
+        expandRightSidebar: 'Espandi la barra laterale destra',
         sessionsTitle: 'Happy',
         showArchived: 'Mostra archiviate',
         hideArchived: 'Nascondi archiviate',

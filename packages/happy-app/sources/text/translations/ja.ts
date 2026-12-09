@@ -603,6 +603,8 @@ export const ja: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: '右サイドバーを折りたたむ',
+        expandRightSidebar: '右サイドバーを展開',
         sessionsTitle: 'Happy',
         showArchived: 'アーカイブを表示',
         hideArchived: 'アーカイブを非表示',

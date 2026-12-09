@@ -618,6 +618,8 @@ export const ru: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: 'Свернуть правую боковую панель',
+        expandRightSidebar: 'Развернуть правую боковую панель',
         sessionsTitle: 'Happy',
         showArchived: 'Показать архив',
         hideArchived: 'Скрыть архив',

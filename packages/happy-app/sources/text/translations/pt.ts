@@ -601,6 +601,8 @@ export const pt: TranslationStructure = {
     },
 
     sidebar: {
+        collapseRightSidebar: 'Recolher a barra lateral direita',
+        expandRightSidebar: 'Expandir a barra lateral direita',
         sessionsTitle: 'Happy',
         showArchived: 'Mostrar arquivadas',
         hideArchived: 'Ocultar arquivadas',

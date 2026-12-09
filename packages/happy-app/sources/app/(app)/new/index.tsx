@@ -33,7 +33,8 @@ import { KeyboardAvoidingView, KeyboardStickyView } from 'react-native-keyboard-
 import Constants from 'expo-constants';
 import { useHeaderHeight } from '@/utils/responsive';
 import { t } from '@/text';
-import { useAllMachines, useLocalSetting, useProjects, useSessions, useSetting, storage } from '@/sync/storage';
+import { useAllMachines, useLocalSetting, useLocalSettingMutable, useProjects, useSessions, useSetting, storage } from '@/sync/storage';
+import { RightSidebarToggle } from '@/components/RightSidebarToggle';
 import type { NewSessionAgentType } from '@/sync/persistence';
 import { sync } from '@/sync/sync';
 import { isMachineOnline } from '@/utils/machineUtils';
@@ -791,6 +792,7 @@ function NewSessionScreen() {
     const agentDefaultOverrides = useSetting('agentDefaultOverrides');
     const fileDiffsSidebarEnabled = useSetting('fileDiffsSidebar');
     const zenMode = useLocalSetting('zenMode');
+    const [rightSidebarCollapsed, setRightSidebarCollapsed] = useLocalSettingMutable('rightSidebarCollapsed');
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
 
     // Persisted draft state (survives navigation).
@@ -1768,13 +1770,15 @@ function NewSessionScreen() {
         isMac: isRunningOnMac(),
         fileDiffsSidebarEnabled,
         zenMode,
+        rightSidebarCollapsed,
         windowWidth,
     });
+    const useDesktopSidebarLayout = sidebarLayout.canShowSidebar && !zenMode;
     const isNativeMobile = !isDesktop;
     React.useLayoutEffect(() => {
-        navigation.setOptions({ headerShown: !sidebarLayout.showSidebar && !isNativeMobile });
+        navigation.setOptions({ headerShown: !useDesktopSidebarLayout && !isNativeMobile });
         return () => navigation.setOptions({ headerShown: true });
-    }, [isNativeMobile, navigation, sidebarLayout.showSidebar]);
+    }, [isNativeMobile, navigation, useDesktopSidebarLayout]);
 
     // Handle Enter/Cmd+Enter to send on web
     const handleKeyPress = React.useCallback((event: KeyPressEvent): boolean => {
@@ -2369,16 +2373,38 @@ function NewSessionScreen() {
                 />
             )}
 
-            {sidebarLayout.showSidebar ? (
+            {useDesktopSidebarLayout && (
+                <View style={styles.desktopSidebarToolbar}>
+                    <RightSidebarToggle
+                        collapsed={rightSidebarCollapsed}
+                        onPress={() => {
+                            closePicker();
+                            setRightSidebarCollapsed(!rightSidebarCollapsed);
+                        }}
+                    />
+                </View>
+            )}
+            {useDesktopSidebarLayout ? (
                 <View style={styles.desktopShell}>
-                    {Platform.OS === 'web' && activePicker && (
+                    {Platform.OS === 'web' && activePicker && sidebarLayout.showSidebar && (
                         <Pressable
                             style={styles.clickAwayBackdrop}
                             onPress={closePicker}
                         />
                     )}
                     <View style={styles.desktopMain}>
-                        <View style={styles.centeredComposerWrap}>
+                        {Platform.OS === 'web' && activePicker && !sidebarLayout.showSidebar && (
+                            <Pressable
+                                style={styles.clickAwayBackdrop}
+                                onPress={closePicker}
+                            />
+                        )}
+                        {!sidebarLayout.showSidebar && (
+                            <View style={[styles.inlineConfigWrap, styles.desktopInlineConfigWrap]}>
+                                {configContent}
+                            </View>
+                        )}
+                        <View key="composer" style={styles.centeredComposerWrap}>
                             <View style={styles.desktopPromptCluster}>
                                 <Text style={styles.desktopPromptTitle}>
                                     {t('newSession.title')}
@@ -2389,15 +2415,17 @@ function NewSessionScreen() {
                             </View>
                         </View>
                     </View>
-                    <View style={[styles.rightSidebar, { width: sidebarLayout.sidebarWidth }]}>
-                        <ScrollView
-                            style={styles.rightSidebarScroll}
-                            contentContainerStyle={styles.rightSidebarContent}
-                            keyboardShouldPersistTaps="handled"
-                        >
-                            {configContent}
-                        </ScrollView>
-                    </View>
+                    {sidebarLayout.showSidebar && (
+                        <View style={[styles.rightSidebar, { width: sidebarLayout.sidebarWidth }]}>
+                            <ScrollView
+                                style={styles.rightSidebarScroll}
+                                contentContainerStyle={styles.rightSidebarContent}
+                                keyboardShouldPersistTaps="handled"
+                            >
+                                {configContent}
+                            </ScrollView>
+                        </View>
+                    )}
                 </View>
             ) : (
                 <View style={styles.inner}>
@@ -2543,6 +2571,12 @@ const styles = StyleSheet.create((theme) => ({
         flexDirection: 'row',
         position: 'relative',
     },
+    desktopSidebarToolbar: {
+        height: 52,
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        paddingHorizontal: 12,
+    },
     desktopMain: {
         flex: 1,
         minWidth: 0,
@@ -2595,6 +2629,11 @@ const styles = StyleSheet.create((theme) => ({
         paddingHorizontal: 12,
         gap: 8,
         paddingTop: 12,
+    },
+    desktopInlineConfigWrap: {
+        // The desktop click-away surface sits at zIndex 1. Keep both the
+        // inline controls and their popovers above it while collapsed.
+        zIndex: 2,
     },
     mobileInlineConfigWrap: {
         paddingHorizontal: 20,
