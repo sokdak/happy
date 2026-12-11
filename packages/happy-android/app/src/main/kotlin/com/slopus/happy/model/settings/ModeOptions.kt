@@ -109,6 +109,10 @@ object ModeOptions {
         ModeOption("gpt-5.6-sol", "GPT-5.6 Sol"),
         ModeOption("gpt-5.6-terra", "GPT-5.6 Terra"),
         ModeOption("gpt-5.6-luna", "GPT-5.6 Luna"),
+        ModeOption("gemini-4-carbon", "Gemini 4 Carbon", providerId = "google", providerName = "Google"),
+        ModeOption("gemini-4-neon", "Gemini 4 Neon", providerId = "google", providerName = "Google"),
+        ModeOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", providerId = "google", providerName = "Google"),
+        ModeOption("gemini-4-argon", "Gemini 4 Argon", providerId = "google", providerName = "Google"),
     )
 
     private val geminiModelModes = listOf(

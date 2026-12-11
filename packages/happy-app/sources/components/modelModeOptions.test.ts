@@ -140,8 +140,18 @@ describe('modelModeOptions', () => {
             'gpt-5.6-sol',
             'gpt-5.6-terra',
             'gpt-5.6-luna',
+            'gemini-4-carbon',
+            'gemini-4-neon',
+            'gemini-4-hydrogen',
+            'gemini-4-argon',
         ]);
         expect(models.slice(0, 2).map((model) => model.name)).toEqual(['GPT-6.2 Astra', 'GPT-6.2 Sol']);
+        expect(models.slice(-4).map(({ name, providerName }) => [name, providerName])).toEqual([
+            ['Gemini 4 Carbon', 'Google'],
+            ['Gemini 4 Neon', 'Google'],
+            ['Gemini 4 Hydrogen', 'Google'],
+            ['Gemini 4 Argon', 'Google'],
+        ]);
     });
 
     it('adds a configured custom codex model without expanding the shared catalog', () => {
@@ -159,9 +169,13 @@ describe('modelModeOptions', () => {
             'gpt-5.6-sol',
             'gpt-5.6-terra',
             'gpt-5.6-luna',
+            'gemini-4-carbon',
+            'gemini-4-neon',
+            'gemini-4-hydrogen',
+            'gemini-4-argon',
             'my-workspace-model',
         ]);
-        expect(models).toHaveLength(10);
+        expect(models).toHaveLength(14);
         expect(includeConfiguredModel('gemini', models, 'my-workspace-model')).toBe(models);
         expect(includeConfiguredModel('openclaw', models, 'my-workspace-model')).toBe(models);
     });
@@ -276,8 +290,8 @@ describe('modelModeOptions', () => {
         expect(getDefaultModelKey('claude', '1.2.6-beta.0')).toBe('claude-opus-5-5');
         expect(getDefaultEffortKey('claude')).toBe('medium');
         expect(getDefaultPermissionModeKey('codex')).toBe('yolo');
-        expect(getDefaultModelKey('codex')).toBe('gpt-6.1-sol');
-        expect(getDefaultEffortKey('codex')).toBe('medium');
+        expect(getDefaultModelKey('codex')).toBe('gpt-6.2-sol');
+        expect(getDefaultEffortKey('codex')).toBe('xhigh');
         expect(getDefaultPermissionModeKey('agy')).toBe('default');
         expect(getDefaultModelKey('agy')).toBe('Gemini 3.8 Flash');
         expect(getDefaultEffortKey('agy')).toBe('medium');

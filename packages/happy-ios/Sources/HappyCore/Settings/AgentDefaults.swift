@@ -77,7 +77,7 @@ public enum AgentDefaults {
         switch agent {
         case .deepseek: Config(permissionMode: "yolo", modelMode: "deepseek-flash", effortLevel: "high")
         case .claude: Config(permissionMode: "auto", modelMode: "claude-opus-5-5", effortLevel: "medium")
-        case .codex: Config(permissionMode: "auto", modelMode: "gpt-6.1-sol", effortLevel: "medium")
+        case .codex: Config(permissionMode: "auto", modelMode: "gpt-6.2-sol", effortLevel: "xhigh")
         case .gemini: Config(permissionMode: "default", modelMode: "gemini-2.5-pro", effortLevel: nil)
         case .openclaw: Config(permissionMode: "default", modelMode: "default", effortLevel: nil)
         case .agy: Config(permissionMode: "default", modelMode: "Gemini 3.8 Flash", effortLevel: "medium")
@@ -234,6 +234,10 @@ public enum AgentDefaults {
                 Option("gpt-5.6-sol", "GPT-5.6 Sol"),
                 Option("gpt-5.6-terra", "GPT-5.6 Terra"),
                 Option("gpt-5.6-luna", "GPT-5.6 Luna"),
+                Option("gemini-4-carbon", "Gemini 4 Carbon"),
+                Option("gemini-4-neon", "Gemini 4 Neon"),
+                Option("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+                Option("gemini-4-argon", "Gemini 4 Argon"),
             ]
         case .gemini:
             [

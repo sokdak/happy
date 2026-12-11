@@ -89,8 +89,8 @@ describe('resolveMessageModeMeta', () => {
 
         expect(meta).toEqual({
             permissionMode: 'yolo',
-            model: 'gpt-6.1-sol',
-            effort: 'medium',
+            model: 'gpt-6.2-sol',
+            effort: 'xhigh',
         });
     });
 
@@ -309,7 +309,7 @@ describe('resolveMessageModeMeta', () => {
         expect(meta).toEqual({
             permissionMode: 'yolo',
             model: 'my-workspace-model',
-            effort: 'medium',
+            effort: 'xhigh',
         });
     });
 
@@ -328,7 +328,7 @@ describe('resolveMessageModeMeta', () => {
         expect(meta).toEqual({
             permissionMode: 'yolo',
             model: 'my-workspace-model',
-            effort: 'medium',
+            effort: 'xhigh',
         });
     });
 

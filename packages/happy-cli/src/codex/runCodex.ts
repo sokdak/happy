@@ -82,7 +82,7 @@ function hasCodexSubagentReference(message: Record<string, unknown>): boolean {
     return false;
 }
 
-const DEFAULT_CODEX_EFFORT: ReasoningEffort = 'medium';
+const DEFAULT_CODEX_EFFORT: ReasoningEffort = 'xhigh';
 // Keep this fork's Yolo default for new CLI sessions. Explicit launch options
 // and later permission changes still take precedence.
 const DEFAULT_CODEX_PERMISSION_MODE: PermissionMode = 'yolo';

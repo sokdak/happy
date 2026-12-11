@@ -29,12 +29,12 @@ describe('CodexRemoteModeState', () => {
 
         expect(state.resolve({
             permissionMode: 'auto',
-            model: 'gpt-5.6-terra',
-            effort: 'max',
+            model: 'gemini-4-neon',
+            effort: 'high',
         })).toMatchObject({
             permissionMode: 'auto',
-            model: 'gpt-5.6-terra',
-            effort: 'max',
+            model: 'gemini-4-neon',
+            effort: 'high',
             permission: { kind: 'updated' },
             modelResolution: { kind: 'updated' },
             effortResolution: { kind: 'updated' },
@@ -93,7 +93,7 @@ describe('CodexRemoteModeState', () => {
 
         expect(state.resolve({ model: null, effort: null })).toMatchObject({
             permissionMode: 'auto',
-            model: 'gpt-6.1-sol',
+            model: 'gpt-6.2-sol',
             effort: undefined,
         });
     });
@@ -118,7 +118,7 @@ describe('CodexRemoteModeState', () => {
         });
     });
 
-    it('resolves the app\'s `default` model row to GPT-6.1 Sol', () => {
+    it('resolves the app\'s `default` model row to GPT-6.2 Sol', () => {
         // The app sentinel must resolve to the shared default model name.
         const state = new CodexRemoteModeState({
             permissionMode: 'auto',
@@ -127,8 +127,8 @@ describe('CodexRemoteModeState', () => {
         });
 
         expect(state.resolve({ model: 'default' })).toMatchObject({
-            model: 'gpt-6.1-sol',
-            modelResolution: { kind: 'updated', value: 'gpt-6.1-sol' },
+            model: 'gpt-6.2-sol',
+            modelResolution: { kind: 'updated', value: 'gpt-6.2-sol' },
         });
     });
 });
