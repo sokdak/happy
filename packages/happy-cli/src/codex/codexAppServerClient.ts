@@ -142,7 +142,7 @@ function isAppServerAvailable(): boolean {
         return false;
     }
     const { major, minor } = version;
-    // GPT-6.1 Sol, Happy's default Codex model, requires Codex 0.153.0+.
+    // This is the app-server version floor. The configured provider determines model availability.
     return major > 0 || minor >= 153;
 }
 

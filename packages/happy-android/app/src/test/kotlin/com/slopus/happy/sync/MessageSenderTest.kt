@@ -325,8 +325,8 @@ class MessageSenderTest {
             meta.keys.toList(),
         )
         assertEquals(JsonPrimitive("read-only"), meta["permissionMode"])
-        assertEquals(JsonPrimitive("gpt-6.1-sol"), meta["model"])
-        assertEquals(JsonPrimitive("medium"), meta["effort"])
+        assertEquals(JsonPrimitive("gpt-6.2-sol"), meta["model"])
+        assertEquals(JsonPrimitive("xhigh"), meta["effort"])
         assertEquals(JsonPrimitive("Hi"), meta["displayText"])
     }
 

@@ -171,10 +171,14 @@ final class ModelModeOptionsTests: XCTestCase {
     func testCuratedCodexModelsMostCapableFirst() {
         let models = Options.hardcodedModelModes(flavor: "codex")
         XCTAssertEqual(keys(models), [
-            "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+            "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna",
+            "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+            "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon",
         ])
-        XCTAssertEqual(models[0].name, "GPT-6 Astra")
+        XCTAssertEqual(models[0].name, "GPT-6.2 Astra")
         XCTAssertEqual(models[0].providerId, "openai")
+        XCTAssertEqual(models.suffix(4).map(\.name), ["Gemini 4 Carbon", "Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 4 Argon"])
+        XCTAssertTrue(models.suffix(4).allSatisfy { $0.providerId == "google" })
         XCTAssertEqual(models[0].providerName, "OpenAI")
     }
 
@@ -182,7 +186,9 @@ final class ModelModeOptionsTests: XCTestCase {
         let models = Options.hardcodedModelModes(flavor: "codex")
         let withCustom = Options.includeConfiguredModel(flavor: "codex", models: models, configured: "my-workspace-model")
         XCTAssertEqual(keys(withCustom), [
-            "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+            "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna",
+            "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+            "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon",
             "my-workspace-model",
         ])
         XCTAssertEqual(withCustom.last, ModeOption(key: "my-workspace-model", name: "my-workspace-model", description: "custom model"))
@@ -265,13 +271,13 @@ final class ModelModeOptionsTests: XCTestCase {
         XCTAssertEqual(Options.defaultModelKey(flavor: "claude", cliVersion: "1.2.6-beta.0"), "claude-opus-5-5")
         XCTAssertEqual(Options.defaultEffortKey(flavor: "claude"), "medium")
         XCTAssertEqual(Options.defaultPermissionModeKey(flavor: "codex"), "auto")
-        XCTAssertEqual(Options.defaultModelKey(flavor: "codex"), "gpt-6.1-sol")
-        XCTAssertEqual(Options.defaultEffortKey(flavor: "codex"), "medium")
+        XCTAssertEqual(Options.defaultModelKey(flavor: "codex"), "gpt-6.2-sol")
+        XCTAssertEqual(Options.defaultEffortKey(flavor: "codex"), "xhigh")
         XCTAssertEqual(Options.defaultPermissionModeKey(flavor: "agy"), "default")
         XCTAssertEqual(Options.defaultModelKey(flavor: "agy"), "Gemini 3.8 Flash")
         XCTAssertEqual(Options.defaultEffortKey(flavor: "agy"), "medium")
         XCTAssertEqual(Options.defaultEffortKeyForModel(flavor: "gemini", modelKey: "gemini-2.5-pro"), nil)
-        XCTAssertEqual(Options.defaultEffortKeyForModel(flavor: "codex", modelKey: "gpt-6-luna"), "medium")
+        XCTAssertEqual(Options.defaultEffortKeyForModel(flavor: "codex", modelKey: "gpt-6-luna"), "xhigh")
     }
 
     func testMetadataModelsBeatTheHardcodedFallbacks() {
@@ -732,7 +738,7 @@ final class ComposerModesTests: XCTestCase {
             agentDefaultOverrides: [:]
         )
         XCTAssertEqual(modes.permissionMode?.key, "auto")
-        XCTAssertEqual(modes.modelMode?.key, "gpt-6.1-sol")
+        XCTAssertEqual(modes.modelMode?.key, "gpt-6.2-sol")
         XCTAssertEqual(modes.effortLevel?.key, "ultra")
         let luna = ComposerModes(
             metadata: json(#"{ "flavor": "codex", "version": "1.2.6" }"#),

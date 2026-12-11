@@ -94,7 +94,7 @@ object AgentDefaults {
     private val codeAgentDefaults = mapOf(
         AgentKey.DeepSeek to AgentDefaultConfig("yolo", "deepseek-flash", "high"),
         AgentKey.Claude to AgentDefaultConfig("auto", "claude-opus-5-5", "medium"),
-        AgentKey.Codex to AgentDefaultConfig("auto", "gpt-6.1-sol", "medium"),
+        AgentKey.Codex to AgentDefaultConfig("auto", "gpt-6.2-sol", "xhigh"),
         AgentKey.Gemini to AgentDefaultConfig("default", "gemini-2.5-pro", null),
         AgentKey.Openclaw to AgentDefaultConfig("default", "default", null),
         AgentKey.Agy to AgentDefaultConfig("default", "Gemini 3.8 Flash", "medium"),

@@ -475,7 +475,7 @@ public enum ModelModeOptions {
         switch agent {
         case .deepseek: ("deepseek", "DeepSeek")
         case .claude: ("anthropic", "Anthropic")
-        case .codex: ("openai", "OpenAI")
+        case .codex: model.hasPrefix("gemini-") ? ("google", "Google") : ("openai", "OpenAI")
         case .agy:
             if model.hasPrefix("Gemini") {
                 ("google", "Google")

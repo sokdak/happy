@@ -49,10 +49,15 @@ class ModeOptionsTest {
             listOf(
                 "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol",
                 "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+                "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon",
             ),
             ModeOptions.modelModes("codex").map { it.key },
         )
         assertEquals("most capable", ModeOptions.modelModes("codex")[0].description)
+        assertEquals(
+            listOf("Gemini 4 Carbon", "Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 4 Argon"),
+            ModeOptions.modelModes("codex").takeLast(4).map { it.name },
+        )
         assertEquals(6, ModeOptions.modelModes("gemini").size)
         assertEquals(listOf("default"), ModeOptions.modelModes("openclaw").map { it.key })
         assertEquals("Gemini 3.8 Flash", ModeOptions.modelModes("agy")[0].name)

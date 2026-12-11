@@ -34,7 +34,7 @@ const codeAgentDefaults: Record<AgentKey, AgentDefaultConfig> = {
     // remain separate; model defaults keep upstream CLI compatibility gates.
     claude: { permissionMode: 'bypassPermissions', modelMode: 'claude-opus-5-5', effortLevel: 'medium' },
     deepseek: { permissionMode: 'yolo', modelMode: 'deepseek-flash', effortLevel: 'high' },
-    codex: { permissionMode: 'yolo', modelMode: 'gpt-6.1-sol', effortLevel: 'medium' },
+    codex: { permissionMode: 'yolo', modelMode: 'gpt-6.2-sol', effortLevel: 'xhigh' },
     gemini: { permissionMode: 'default', modelMode: 'gemini-2.5-pro', effortLevel: null },
     openclaw: { permissionMode: 'default', modelMode: 'default', effortLevel: null },
     agy: { permissionMode: 'default', modelMode: 'Gemini 3.8 Flash', effortLevel: 'medium' },

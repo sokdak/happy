@@ -91,7 +91,7 @@ class MessageMetaTest {
 
     @Test
     fun codexAndAgyAlwaysSendTheDisplayedDefaults() {
-        assertEquals(meta("auto", "gpt-6.1-sol", "medium"), mode(metadata("codex")))
+        assertEquals(meta("auto", "gpt-6.2-sol", "xhigh"), mode(metadata("codex")))
         assertEquals(meta("default", "Gemini 3.8 Flash", "medium"), mode(metadata("agy")))
     }
 
@@ -153,8 +153,8 @@ class MessageMetaTest {
 
     @Test
     fun aCustomCodexModelPassesThrough() {
-        assertEquals(meta("auto", "my-workspace-model", "medium"), mode(metadata("codex"), modelMode = "my-workspace-model"))
-        assertEquals(meta("auto", "my-workspace-model", "medium"), mode(metadata("codex"), overrides = overrides("""{"codex":{"modelMode":"my-workspace-model"}}""")))
+        assertEquals(meta("auto", "my-workspace-model", "xhigh"), mode(metadata("codex"), modelMode = "my-workspace-model"))
+        assertEquals(meta("auto", "my-workspace-model", "xhigh"), mode(metadata("codex"), overrides = overrides("""{"codex":{"modelMode":"my-workspace-model"}}""")))
     }
 
     @Test

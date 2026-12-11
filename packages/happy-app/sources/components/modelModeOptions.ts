@@ -205,6 +205,10 @@ export function getCodexModelModes(): ModelMode[] {
         { key: 'gpt-5.6-sol', name: 'GPT-5.6 Sol', description: null, providerId: 'openai', providerName: 'OpenAI' },
         { key: 'gpt-5.6-terra', name: 'GPT-5.6 Terra', description: null, providerId: 'openai', providerName: 'OpenAI' },
         { key: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', description: null, providerId: 'openai', providerName: 'OpenAI' },
+        { key: 'gemini-4-carbon', name: 'Gemini 4 Carbon', description: null, providerId: 'google', providerName: 'Google' },
+        { key: 'gemini-4-neon', name: 'Gemini 4 Neon', description: null, providerId: 'google', providerName: 'Google' },
+        { key: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', description: null, providerId: 'google', providerName: 'Google' },
+        { key: 'gemini-4-argon', name: 'Gemini 4 Argon', description: null, providerId: 'google', providerName: 'Google' },
     ];
 }
 
