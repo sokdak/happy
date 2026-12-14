@@ -2459,7 +2459,73 @@ describe('CodexAppServerClient sandbox integration', () => {
             } finally { await client.disconnect(); }
         });
 
-        it.each([undefined, true, false])('keeps native questions pending without a turn deadline (isBlocking: %s)', async isBlocking => {
+        it.each([
+            { scenario: 'unanswered', isBlocking: false, interrupt: true },
+            { scenario: 'answered before the deadline', isBlocking: false, interrupt: false },
+            { scenario: 'blocking', isBlocking: true, interrupt: false },
+        ])('handles the deadline for a foreground native question ($scenario)', async ({ scenario, isBlocking, interrupt }) => {
+            const requests: MockRpcMessage[] = [];
+            const proc = createMockProcess({ onRequest: (msg, stdout) => {
+                requests.push(msg);
+                if (msg.method === 'thread/start') pushJsonLine(stdout, { id: msg.id, result: { thread: { id: 'thread' }, model: 'fixture' } });
+                if (msg.method === 'turn/start') pushJsonLine(stdout, { id: msg.id, result: { turn: { id: 'turn' } } });
+                if (msg.method === 'turn/interrupt') {
+                    pushJsonLine(stdout, { id: msg.id, result: {} });
+                    pushJsonLine(stdout, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'interrupted' } } });
+                }
+            } });
+            mockSpawn.mockReturnValue(proc);
+            const { CodexAppServerClient } = await import('./codexAppServerClient');
+            const { CodexUserInputHandler } = await import('./utils/userInputHandler');
+            let state: AgentState = {};
+            let reply!: (data: unknown) => Promise<unknown>;
+            const send = vi.fn();
+            const session = {
+                rpcHandlerManager: { registerHandler: (_: string, handler: typeof reply) => { reply = handler; } },
+                updateAgentState: (update: (current: AgentState) => AgentState) => { state = update(state); },
+                sendSessionProtocolMessage: send,
+            } as unknown as ApiSessionClient;
+            const client = new CodexAppServerClient();
+            client.setUserInputHandler(new CodexUserInputHandler(session).handle);
+            await client.startThread({});
+            vi.useFakeTimers();
+            try {
+                const turn = client.sendTurnAndWait('Ask a question');
+                await vi.advanceTimersByTimeAsync(0);
+                pushJsonLine(proc.stdout, { id: 99, method: 'item/tool/requestUserInput', params: { ...question, isBlocking } });
+                await vi.advanceTimersByTimeAsync(0);
+                await vi.advanceTimersByTimeAsync(299_999);
+                const id = 'thread:item:question:99';
+                expect(state.communications?.[id]).toBeDefined();
+                expect(requests.some(msg => msg.method === 'turn/interrupt')).toBe(false);
+
+                if (scenario === 'answered before the deadline') {
+                    await reply({ id, kind: 'form', status: 'answered', answers: { q: { options: ['Local'] } } });
+                }
+                await vi.advanceTimersByTimeAsync(1);
+
+                const interrupts = requests.filter(msg => msg.method === 'turn/interrupt');
+                if (interrupt) {
+                    expect(interrupts).toEqual([expect.objectContaining({ params: { threadId: 'thread', turnId: 'turn' } })]);
+                    expect(requests.some(msg => msg.id === 99 && msg.result)).toBe(false);
+                    expect(state.completedCommunications?.[id].status).toBe('cancelled');
+                } else {
+                    expect(interrupts).toHaveLength(0);
+                    if (isBlocking) expect(state.communications?.[id]).toBeDefined();
+                    else expect(requests).toContainEqual({ jsonrpc: '2.0', id: 99, result: { answers: { q: { answers: ['Local'] } } } });
+                    pushJsonLine(proc.stdout, { method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+                }
+                await expect(turn).resolves.toEqual({ aborted: interrupt });
+                expect(state.communications).toEqual({});
+                expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ ev: { t: 'tool-call-end', call: id } }));
+            } finally {
+                await client.disconnect();
+                vi.clearAllTimers();
+                vi.useRealTimers();
+            }
+        });
+
+        it.each([undefined, true, false])('keeps child questions pending without a foreground turn deadline (isBlocking: %s)', async isBlocking => {
             const requests: MockRpcMessage[] = [];
             const proc = createMockProcess({ onRequest: (msg, stdout) => {
                 requests.push(msg);
