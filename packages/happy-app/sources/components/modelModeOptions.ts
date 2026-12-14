@@ -195,7 +195,8 @@ const UNLISTED_CLAUDE_MODEL_NAMES: Record<string, string> = {
 
 export function getCodexModelModes(): ModelMode[] {
     return [
-        { key: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', description: 'most capable', providerId: 'openai', providerName: 'OpenAI' },
+        { key: 'gpt-6.3-astra', name: 'GPT-6.3 Astra', description: 'most capable', providerId: 'openai', providerName: 'OpenAI' },
+        { key: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', description: null, providerId: 'openai', providerName: 'OpenAI' },
         { key: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', description: null, providerId: 'openai', providerName: 'OpenAI' },
         { key: 'gpt-6-astra', name: 'GPT-6 Astra', description: null, providerId: 'openai', providerName: 'OpenAI' },
         { key: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', description: null, providerId: 'openai', providerName: 'OpenAI' },
@@ -609,15 +610,10 @@ const AGY_EFFORTS_BY_MODEL: Record<string, readonly string[]> = {
     'Gemini 4 Neon': AGY_EFFORT_LEVELS,
 };
 
-// Exactly what each model publishes in Codex's own registry, in its order
-// (codex-rs/models-manager/models.json; astra verified against the 0.153.4
-// host registry; 6.1 Terra verified against 0.165.0). This is per-model:
-// astra, sol, and terra reach
-// `ultra`, luna stops at `max`. `ultra` is documented as maximum reasoning
-// with automatic task delegation, so it is a different kind of run rather
-// than one more notch — but it is a level these models accept, so the picker
-// offers it rather than deciding for you.
+// Use the reasoning levels Happy supports in each model's Codex registry order.
+// Ultra enables automatic task delegation in Codex.
 const CODEX_EFFORTS_BY_MODEL: Record<string, readonly string[]> = {
+    'gpt-6.3-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     'gpt-6.2-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     'gpt-6-astra': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],

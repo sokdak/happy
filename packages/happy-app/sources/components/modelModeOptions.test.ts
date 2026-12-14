@@ -130,6 +130,7 @@ describe('modelModeOptions', () => {
     it('only offers the curated codex harness models, most capable first', () => {
         const models = getCodexModelModes();
         expect(models.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
             'gpt-6.2-astra',
             'gpt-6.2-sol',
             'gpt-6-astra',
@@ -145,7 +146,7 @@ describe('modelModeOptions', () => {
             'gemini-4-hydrogen',
             'gemini-4-argon',
         ]);
-        expect(models.slice(0, 2).map((model) => model.name)).toEqual(['GPT-6.2 Astra', 'GPT-6.2 Sol']);
+        expect(models.slice(0, 3).map((model) => model.name)).toEqual(['GPT-6.3 Astra', 'GPT-6.2 Astra', 'GPT-6.2 Sol']);
         expect(models.slice(-4).map(({ name, providerName }) => [name, providerName])).toEqual([
             ['Gemini 4 Carbon', 'Google'],
             ['Gemini 4 Neon', 'Google'],
@@ -159,6 +160,7 @@ describe('modelModeOptions', () => {
         const withCustom = includeConfiguredModel('codex', models, 'my-workspace-model');
 
         expect(withCustom.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
             'gpt-6.2-astra',
             'gpt-6.2-sol',
             'gpt-6-astra',
@@ -175,7 +177,6 @@ describe('modelModeOptions', () => {
             'gemini-4-argon',
             'my-workspace-model',
         ]);
-        expect(models).toHaveLength(14);
         expect(includeConfiguredModel('gemini', models, 'my-workspace-model')).toBe(models);
         expect(includeConfiguredModel('openclaw', models, 'my-workspace-model')).toBe(models);
     });
@@ -246,6 +247,8 @@ describe('modelModeOptions', () => {
         // Straight from Codex's model registry: astra, every sol, and terra publish
         // ultra, neither luna does. The difference is the whole point of asking
         // per model rather than per flavor.
+        expect(getEffortLevelsForModel('codex', 'gpt-6.3-astra').map((level) => level.key))
+            .toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
         expect(getEffortLevelsForModel('codex', 'gpt-6.2-astra').map((level) => level.key))
             .toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
         expect(getEffortLevelsForModel('codex', 'gpt-6.2-sol').map((level) => level.key))

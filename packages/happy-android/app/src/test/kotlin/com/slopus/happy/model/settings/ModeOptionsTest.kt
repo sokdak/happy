@@ -47,7 +47,7 @@ class ModeOptionsTest {
         assertEquals("1M context", ModeOptions.modelModes("claude")[0].description)
         assertEquals(
             listOf(
-                "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol",
+                "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol",
                 "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
                 "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon",
             ),
@@ -90,7 +90,7 @@ class ModeOptionsTest {
         assertEquals("Ultra", ModeOptions.effortDisplayName("ultra"))
 
         assertEquals(listOf("Low", "Medium", "High", "xHigh", "Max"), ModeOptions.effortLevelsForModel("claude", "claude-haiku-5-5").map { it.name })
-        for (model in listOf("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol")) {
+        for (model in listOf("gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol")) {
             assertEquals(
                 listOf("low", "medium", "high", "xhigh", "max", "ultra"),
                 ModeOptions.effortLevelsForModel("codex", model).map { it.key },
