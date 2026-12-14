@@ -1055,6 +1055,7 @@ export class CodexAppServerClient {
 
     /** Default grace period after interrupt before forcing a restart (ms). */
     private static readonly ABORT_GRACE_MS = 3_000;
+    private static readonly NON_BLOCKING_QUESTION_TIMEOUT_MS = 5 * 60_000;
 
     private hasPendingTurnCompletion(): boolean {
         return this.pendingTurnCompletion !== null;
@@ -1247,8 +1248,8 @@ export class CodexAppServerClient {
     }
 
     /**
-     * Wait for the actual terminal turn event, a user interruption, or transport
-     * closure. Silent tools and approval/question waits have no time limit.
+     * Wait for the actual terminal turn event, an interruption, or transport
+     * closure. The non-blocking question deadline is scoped to that request.
      */
     async sendTurnAndWait(prompt: string, opts?: {
         model?: string;
@@ -1518,18 +1519,31 @@ export class CodexAppServerClient {
         if (method === 'item/tool/requestUserInput') {
             const epoch = this.processEpoch;
             const controller = new AbortController();
-            const request = { controller, params: params as ToolRequestUserInputParams };
-            const callId = `${formatScopedItemKey(params.threadId, params.itemId)}:question:${id}`;
+            const input = params as ToolRequestUserInputParams;
+            const { threadId, turnId, itemId, isBlocking, autoResolutionMs } = input;
+            const request = { controller, params: input };
+            const callId = `${formatScopedItemKey(threadId, itemId)}:question:${id}`;
             this.pendingUserInputs.set(id, request);
+            let deadline: ReturnType<typeof setTimeout> | undefined;
+            if (isBlocking === false && autoResolutionMs == null && threadId === this._threadId) {
+                deadline = setTimeout(() => {
+                    if (this.pendingUserInputs.get(id) === request && this._threadId === threadId && this._turnId === turnId) {
+                        // Interrupt the waiting turn so an unanswered question cannot trigger another model call.
+                        void this.interruptTurn();
+                    }
+                }, CodexAppServerClient.NON_BLOCKING_QUESTION_TIMEOUT_MS);
+                deadline.unref();
+            }
             try {
                 const response = this.userInputHandler
-                    ? await this.userInputHandler({ ...params, callId, signal: controller.signal })
+                    ? await this.userInputHandler({ ...input, callId, signal: controller.signal })
                     : { answers: {} };
                 if (epoch === this.processEpoch && !controller.signal.aborted) this.respond(id, response);
             } catch (error) {
                 logger.debug('[CodexAppServer] User input handler error:', error);
                 if (epoch === this.processEpoch && !controller.signal.aborted) this.respond(id, { answers: {} });
             } finally {
+                clearTimeout(deadline);
                 if (this.pendingUserInputs.get(id) === request) this.pendingUserInputs.delete(id);
             }
             return;
