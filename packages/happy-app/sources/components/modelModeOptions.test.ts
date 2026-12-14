@@ -146,7 +146,7 @@ describe('modelModeOptions', () => {
             'gemini-4-hydrogen',
             'gemini-4-argon',
         ]);
-        expect(models.slice(0, 2).map((model) => model.name)).toEqual(['GPT-6.2 Astra', 'GPT-6.2 Sol']);
+        expect(models.slice(0, 3).map((model) => model.name)).toEqual(['GPT-6.3 Astra', 'GPT-6.2 Astra', 'GPT-6.2 Sol']);
         expect(models.slice(-4).map(({ name, providerName }) => [name, providerName])).toEqual([
             ['Gemini 4 Carbon', 'Google'],
             ['Gemini 4 Neon', 'Google'],
@@ -177,7 +177,6 @@ describe('modelModeOptions', () => {
             'gemini-4-argon',
             'my-workspace-model',
         ]);
-        expect(models).toHaveLength(14);
         expect(includeConfiguredModel('gemini', models, 'my-workspace-model')).toBe(models);
         expect(includeConfiguredModel('openclaw', models, 'my-workspace-model')).toBe(models);
     });

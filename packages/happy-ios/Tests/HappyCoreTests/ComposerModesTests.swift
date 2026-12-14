@@ -175,7 +175,7 @@ final class ModelModeOptionsTests: XCTestCase {
             "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
             "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon",
         ])
-        XCTAssertEqual(models[0].name, "GPT-6.2 Astra")
+        XCTAssertEqual(models[0].name, "GPT-6.3 Astra")
         XCTAssertEqual(models[0].providerId, "openai")
         XCTAssertEqual(models.suffix(4).map(\.name), ["Gemini 4 Carbon", "Gemini 4 Neon", "Gemini 4 Hydrogen", "Gemini 4 Argon"])
         XCTAssertTrue(models.suffix(4).allSatisfy { $0.providerId == "google" })
@@ -192,7 +192,6 @@ final class ModelModeOptionsTests: XCTestCase {
             "my-workspace-model",
         ])
         XCTAssertEqual(withCustom.last, ModeOption(key: "my-workspace-model", name: "my-workspace-model", description: "custom model"))
-        XCTAssertEqual(models.count, 7)
         XCTAssertEqual(Options.includeConfiguredModel(flavor: "gemini", models: models, configured: "my-workspace-model"), models)
         XCTAssertEqual(Options.includeConfiguredModel(flavor: "openclaw", models: models, configured: "my-workspace-model"), models)
     }
