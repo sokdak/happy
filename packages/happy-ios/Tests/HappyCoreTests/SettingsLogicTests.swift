@@ -47,7 +47,7 @@ final class AgentDefaultsTests: XCTestCase {
 
     func testEffortLevelsPerModel() {
         XCTAssertEqual(AgentDefaults.effortLevels(.claude, model: "x").map(\.name), ["Low", "Medium", "High", "xHigh", "Max"])
-        for model in ["gpt-6.2-astra", "gpt-6.2-sol"] {
+        for model in ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"] {
             XCTAssertEqual(AgentDefaults.effortLevels(.codex, model: model).map(\.key), ["low", "medium", "high", "xhigh", "max", "ultra"])
         }
         XCTAssertEqual(AgentDefaults.effortLevels(.codex, model: "gpt-6-luna").count, 5)
@@ -55,9 +55,10 @@ final class AgentDefaultsTests: XCTestCase {
         XCTAssertEqual(AgentDefaults.effortLevels(.agy, model: "GPT-OSS 120B (Medium)"), [])
     }
 
-    func testGPT62ModelsLeadTheCodexPicker() {
-        XCTAssertEqual(Array(AgentDefaults.modelModes(.codex, configured: nil).prefix(2)), [
-            AgentDefaults.Option("gpt-6.2-astra", "GPT-6.2 Astra", "most capable"),
+    func testAstra63LeadsTheCodexPicker() {
+        XCTAssertEqual(Array(AgentDefaults.modelModes(.codex, configured: nil).prefix(3)), [
+            AgentDefaults.Option("gpt-6.3-astra", "GPT-6.3 Astra", "most capable"),
+            AgentDefaults.Option("gpt-6.2-astra", "GPT-6.2 Astra"),
             AgentDefaults.Option("gpt-6.2-sol", "GPT-6.2 Sol"),
         ])
     }

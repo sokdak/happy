@@ -130,6 +130,7 @@ describe('modelModeOptions', () => {
     it('only offers the curated codex harness models, most capable first', () => {
         const models = getCodexModelModes();
         expect(models.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
             'gpt-6.2-astra',
             'gpt-6.2-sol',
             'gpt-6-astra',
@@ -159,6 +160,7 @@ describe('modelModeOptions', () => {
         const withCustom = includeConfiguredModel('codex', models, 'my-workspace-model');
 
         expect(withCustom.map((model) => model.key)).toEqual([
+            'gpt-6.3-astra',
             'gpt-6.2-astra',
             'gpt-6.2-sol',
             'gpt-6-astra',
@@ -246,6 +248,8 @@ describe('modelModeOptions', () => {
         // Straight from Codex's model registry: astra, every sol, and terra publish
         // ultra, neither luna does. The difference is the whole point of asking
         // per model rather than per flavor.
+        expect(getEffortLevelsForModel('codex', 'gpt-6.3-astra').map((level) => level.key))
+            .toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
         expect(getEffortLevelsForModel('codex', 'gpt-6.2-astra').map((level) => level.key))
             .toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
         expect(getEffortLevelsForModel('codex', 'gpt-6.2-sol').map((level) => level.key))
