@@ -8,3 +8,4 @@ export * from './deepseek';
 export * from './agy';
 export * from './sessionBrowser';
 export * from './filePreview';
+export * from './localProbe';
