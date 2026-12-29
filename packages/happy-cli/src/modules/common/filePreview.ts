@@ -1,6 +1,5 @@
 import { constants } from 'node:fs';
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises';
-import { isAbsolute, relative, sep } from 'node:path';
 import {
     FILE_PREVIEW_CHUNK_BYTES,
     INLINE_FILE_PREVIEW_BYTES,
@@ -8,7 +7,8 @@ import {
     type FilePreviewRequest,
     type FilePreviewResponse,
 } from '@slopus/happy-wire';
-import { validatePath } from './pathSecurity';
+import { isPathWithin } from './pathSecurity';
+import { resolveWorkspaceFile } from './workspaceRoots';
 
 const CHUNK = FILE_PREVIEW_CHUNK_BYTES;
 const SCAN_BYTES = 256 * 1024;
@@ -16,12 +16,12 @@ const SCAN_BYTES = 256 * 1024;
 export async function handleWorkspaceFilePreview(directory: string, raw: unknown): Promise<FilePreviewResponse> {
     const parsed = FilePreviewRequestSchema.safeParse(raw);
     if (!parsed.success) return { kind: 'error', message: 'Invalid file preview request.' };
-    const path = validatePath(parsed.data.path, directory);
-    if (!path.valid || !path.resolvedPath) {
-        return { kind: 'error', message: path.error ?? 'Invalid file path.' };
-    }
     try {
-        return await previewFile(path.resolvedPath, directory, parsed.data);
+        const resolved = await resolveWorkspaceFile(directory, parsed.data.path);
+        if (!resolved.ok) {
+            return { kind: 'error', message: resolved.error };
+        }
+        return await previewFile(resolved.canonicalFile, resolved.matchedRoot, parsed.data);
     } catch (error) {
         return { kind: 'error', message: error instanceof Error ? error.message : 'Failed to read file.' };
     }
@@ -89,8 +89,7 @@ export async function previewFile(
 ): Promise<FilePreviewResponse> {
     const path = await realpath(resolvedPath);
     if (workingDirectory) {
-        const within = relative(await realpath(workingDirectory), path);
-        if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within)) {
+        if (!isPathWithin(await realpath(workingDirectory), path)) {
             return { kind: 'error', message: 'File is outside the session directory.' };
         }
     }

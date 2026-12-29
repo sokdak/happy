@@ -7,7 +7,7 @@ import { Typography } from '@/constants/Typography';
 import { sessionReadFile, sessionFilePreview, sessionBash } from '@/sync/ops';
 import { INLINE_FILE_PREVIEW_BYTES, type FilePreviewResponse } from '@slopus/happy-wire';
 import PagedFilePreview from '@/components/PagedFilePreview';
-import { storage, useSessionFileCache } from '@/sync/storage';
+import { storage, useSession, useSessionFileCache } from '@/sync/storage';
 import { Modal } from '@/modal';
 import { useUnistyles, StyleSheet } from 'react-native-unistyles';
 import { layout } from '@/components/layout';
@@ -94,7 +94,7 @@ export default React.memo(function FileScreen() {
     const columnParam = searchParams.column as string | undefined;
     const requestedLine = lineParam ? Number.parseInt(lineParam, 10) : null;
     const requestedColumn = columnParam ? Number.parseInt(columnParam, 10) : null;
-    const session = storage.getState().sessions[sessionId!];
+    const session = useSession(sessionId!);
     const sessionPath = session?.metadata?.path ?? null;
     const isExplicitEncodedRoute = typeof encodedPath === 'string' && encodedPath.includes('b64u');
     const rawPath = decodeSessionFilePathParam(encodedPath || '');

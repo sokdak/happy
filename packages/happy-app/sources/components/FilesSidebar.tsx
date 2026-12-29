@@ -13,6 +13,7 @@ import { storage, useSessionGitStatus, useSessionGitStatusFiles, useSessionProje
 import { getGitStatusFiles, GitFileStatus } from '@/sync/gitStatusFiles';
 import { getProjectFiles, ProjectFile } from '@/sync/projectFiles';
 import { FileIcon } from '@/components/FileIcon';
+import { buildSessionFileRoute } from '@/utils/sessionFileLinks';
 import { Typography } from '@/constants/Typography';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
@@ -250,8 +251,7 @@ export const FilesSidebar = React.memo<FilesSidebarProps>(({
             onFilePress(file);
             return;
         }
-        const encodedPath = btoa(file.fullPath);
-        router.push(`/session/${sessionId}/file?path=${encodedPath}`);
+        router.push(buildSessionFileRoute(sessionId, file.fullPath));
     }, [router, sessionId, onFilePress]);
 
     const allFiles = React.useMemo(() => {
