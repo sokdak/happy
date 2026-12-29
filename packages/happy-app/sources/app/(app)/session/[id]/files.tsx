@@ -17,6 +17,7 @@ import { FileIcon } from '@/components/FileIcon';
 import { Shaker, ShakeInstance } from '@/components/Shaker';
 import { usePrefetchFileContents } from '@/hooks/usePrefetchFileContents';
 import { MobileGlassSurface } from '@/components/MobileGlass';
+import { buildSessionFileRoute } from '@/utils/sessionFileLinks';
 
 export default React.memo(function FilesScreen() {
     const router = useRouter();
@@ -70,8 +71,7 @@ export default React.memo(function FilesScreen() {
             shakerRefs.current.get(file.fullPath)?.shake();
             return;
         }
-        const encodedPath = btoa(file.fullPath);
-        router.push(`/session/${sessionId}/file?path=${encodedPath}`);
+        router.push(buildSessionFileRoute(sessionId!, file.fullPath));
     }, [router, sessionId]);
 
     const renderFileIcon = (file: GitFileStatus) => {

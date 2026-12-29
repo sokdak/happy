@@ -42,4 +42,13 @@ describe('validatePath', () => {
             resolvedPath: resolve('/home/user/project'),
         });
     });
+
+    it('should handle Windows case-insensitive paths and leading slash drive prefixes', () => {
+        if (process.platform !== 'win32') return;
+        const winDir = 'C:\\Users\\Administrator\\desktop\\dev\\repo\\.dev\\worktree\\calm-bridge';
+        const mixedCaseTarget = 'C:/Users/Administrator/Desktop/dev/repo/.dev/worktree/calm-bridge/docs/report.html';
+        expect(validatePath(mixedCaseTarget, winDir).valid).toBe(true);
+        expect(validatePath(`/${mixedCaseTarget}`, winDir).valid).toBe(true);
+        expect(validatePath('C:\\Users\\Administrator\\Desktop\\dev\\repo-other\\report.html', winDir).valid).toBe(false);
+    });
 });

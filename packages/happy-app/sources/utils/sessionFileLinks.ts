@@ -258,7 +258,7 @@ function expandHomePath(value: string, sessionRoot: string | null | undefined): 
 }
 
 function normalizePath(value: string): string {
-    const withForwardSlashes = value.replace(/\\/g, '/');
+    const withForwardSlashes = value.replace(/\\/g, '/').replace(/^\/(?=[A-Za-z]:\/)/, '');
     const isWindowsAbsolute = /^[A-Za-z]:\//.test(withForwardSlashes);
     const isPosixAbsolute = withForwardSlashes.startsWith('/');
     const prefix = isWindowsAbsolute ? `${withForwardSlashes[0].toUpperCase()}:/` : isPosixAbsolute ? '/' : '';
@@ -305,13 +305,21 @@ function resolvePath(path: string, sessionRoot: string | null | undefined): stri
     return normalizePath(`${normalizePath(sessionRoot)}/${expandedPath}`);
 }
 
+function comparePathForRoot(value: string, isWindows: boolean): string {
+    return isWindows ? value.toLowerCase() : value;
+}
+
 function isWithinRoot(path: string, root: string | null | undefined): boolean {
     if (!root) {
         return false;
     }
     const normalizedPath = normalizePath(path);
     const normalizedRoot = normalizePath(root);
-    return normalizedPath === normalizedRoot || normalizedPath.startsWith(`${normalizedRoot}/`);
+    const isWindows = /^[A-Za-z]:\//.test(normalizedPath) && /^[A-Za-z]:\//.test(normalizedRoot);
+    const comparablePath = comparePathForRoot(normalizedPath, isWindows);
+    const comparableRoot = comparePathForRoot(normalizedRoot, isWindows);
+    const rootPrefix = comparableRoot.endsWith('/') ? comparableRoot : `${comparableRoot}/`;
+    return comparablePath === comparableRoot || comparablePath.startsWith(rootPrefix);
 }
 
 function getRelativePath(path: string, root: string | null | undefined): string | null {
@@ -320,10 +328,12 @@ function getRelativePath(path: string, root: string | null | undefined): string 
     }
     const normalizedPath = normalizePath(path);
     const normalizedRoot = normalizePath(root);
-    if (normalizedPath === normalizedRoot) {
+    const isWindows = /^[A-Za-z]:\//.test(normalizedPath) && /^[A-Za-z]:\//.test(normalizedRoot);
+    if (comparePathForRoot(normalizedPath, isWindows) === comparePathForRoot(normalizedRoot, isWindows)) {
         return '.';
     }
-    return normalizedPath.slice(normalizedRoot.length + 1);
+    const prefixLength = normalizedRoot.endsWith('/') ? normalizedRoot.length : normalizedRoot.length + 1;
+    return normalizedPath.slice(prefixLength);
 }
 
 function looksLikeBareFileName(value: string): boolean {
@@ -459,7 +469,30 @@ export function parseSessionFileLink(
         return null;
     }
 
-    const parsedUrl = parseLineAndColumn(trimmedUrl);
+    let targetForPath = trimmedUrl;
+    let fragmentLine: number | null = null;
+    let fragmentColumn: number | null = null;
+    const hashIndex = targetForPath.indexOf('#');
+    if (hashIndex > 0) {
+        const beforeHash = targetForPath.slice(0, hashIndex);
+        const fragment = targetForPath.slice(hashIndex + 1).trim();
+        const lineFragment = fragment.match(LINE_FRAGMENT);
+        if (lineFragment) {
+            targetForPath = beforeHash;
+            fragmentLine = Number.parseInt(lineFragment[1], 10);
+            fragmentColumn = lineFragment[2] ? Number.parseInt(lineFragment[2], 10) : null;
+        } else if (/\.html?(?:\?[^#]*)?$/i.test(beforeHash)) {
+            targetForPath = beforeHash;
+        }
+    }
+    const queryIndex = targetForPath.indexOf('?');
+    if (queryIndex > 0 && /\.html?$/i.test(targetForPath.slice(0, queryIndex))) {
+        targetForPath = targetForPath.slice(0, queryIndex);
+    }
+
+    const parsedUrl = fragmentLine !== null
+        ? { path: targetForPath.trim(), line: null, column: null }
+        : parseLineAndColumn(targetForPath);
     const parsedLabel = options?.label ? parseLineAndColumn(options.label) : null;
 
     if (!looksLikePath(parsedUrl.path) && !looksLikePath(parsedLabel?.path ?? '')) {
@@ -468,6 +501,7 @@ export function parseSessionFileLink(
 
     if (options?.bareText) {
         const hasStrongSignal =
+            fragmentLine !== null ||
             parsedUrl.line !== null ||
             parsedUrl.column !== null ||
             hasFileLikeEnding(parsedUrl.path);
@@ -478,8 +512,8 @@ export function parseSessionFileLink(
 
     return buildLink(
         parsedUrl.path,
-        parsedUrl.line ?? parsedLabel?.line ?? null,
-        parsedUrl.column ?? parsedLabel?.column ?? null,
+        fragmentLine ?? parsedUrl.line ?? parsedLabel?.line ?? null,
+        fragmentColumn ?? parsedUrl.column ?? parsedLabel?.column ?? null,
         options?.sessionRoot,
     );
 }

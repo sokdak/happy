@@ -40,10 +40,12 @@ export async function getProjectFiles(sessionId: string): Promise<ProjectFilesLi
     }
 
     const files: ProjectFile[] = res.stdout
-        .split('\n')
-        .filter(p => p.trim().length > 0)
+        .split(/\r?\n/)
+        .map(p => p.trim())
+        .filter(p => p.length > 0)
         .map(p => {
-            const clean = p.startsWith('./') ? p.slice(2) : p;
+            const normalized = p.replace(/\\/g, '/');
+            const clean = normalized.startsWith('./') ? normalized.slice(2) : normalized;
             const parts = clean.split('/');
             const fileName = parts[parts.length - 1] || clean;
             const filePath = parts.slice(0, -1).join('/');

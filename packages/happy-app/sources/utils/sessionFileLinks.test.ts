@@ -172,4 +172,26 @@ describe('sessionFileLinks', () => {
         expect(parseFileMarkdownLink('file:////attacker.example.com/share/secret.txt', sessionRoot)).toBeNull();
         expect(resolveSessionFilePath('/work/snapshot:123', '/work', { literalPath: true })?.absolutePath).toBe('/work/snapshot:123');
     });
+
+    it('handles Windows path casing differences, HTML fragments/queries, and root-level files via buildSessionFileRoute', () => {
+        const mixedCase = parseFileMarkdownLink(
+            'C:/Users/Administrator/Desktop/dev/repo/.dev/worktree/calm-bridge/docs/report.html#overview',
+            'C:\\Users\\Administrator\\desktop\\dev\\repo\\.dev\\worktree\\calm-bridge',
+        );
+        expect(mixedCase).toEqual({
+            path: 'C:/Users/Administrator/Desktop/dev/repo/.dev/worktree/calm-bridge/docs/report.html',
+            absolutePath: 'C:/Users/Administrator/Desktop/dev/repo/.dev/worktree/calm-bridge/docs/report.html',
+            relativePath: 'docs/report.html',
+            withinSessionRoot: true,
+            line: null,
+            column: null,
+        });
+
+        const withQuery = parseFileMarkdownLink('./report.html?v=2#section', sessionRoot);
+        expect(withQuery?.absolutePath).toBe(`${sessionRoot}/report.html`);
+
+        const rootHtmlRoute = buildSessionFileRoute('sess-1', 'index.html');
+        const parsedRoute = new URL(rootHtmlRoute, 'https://happy.local');
+        expect(decodeSessionFilePathParam(parsedRoute.searchParams.get('path') ?? '')).toBe('index.html');
+    });
 });

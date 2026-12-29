@@ -100,10 +100,11 @@ class FileSearchCache {
                 return;
             }
 
-            // Parse the output into file items
+            // Parse the output into file items (normalize CRLF and Windows backslashes)
             const filePaths = response.stdout
-                .split('\n')
-                .filter(path => path.trim().length > 0);
+                .split(/\r?\n/)
+                .map(path => path.trim().replace(/\\/g, '/'))
+                .filter(path => path.length > 0);
 
             // Clear existing files
             cache.files = [];

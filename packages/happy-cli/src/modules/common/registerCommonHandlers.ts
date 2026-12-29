@@ -8,6 +8,7 @@ import { run as runRipgrep } from '@/modules/ripgrep/index';
 import { run as runDifftastic } from '@/modules/difftastic/index';
 import { RpcHandlerManager } from '../../api/rpc/RpcHandlerManager';
 import { validatePath, PathValidationResult } from './pathSecurity';
+import { resolveWorkspaceFile } from './workspaceRoots';
 import type { FilePreviewRequest, FilePreviewResponse } from '@slopus/happy-wire';
 import { handleWorkspaceFilePreview } from './filePreview';
 
@@ -276,7 +277,21 @@ export function registerCommonHandlers(rpcHandlerManager: RpcHandlerManager, wor
             return { success: preview.kind !== 'error', preview };
         }
 
-        // Validate path is within working directory
+        if (workingDirectory !== null) {
+            try {
+                const resolved = await resolveWorkspaceFile(workingDirectory, data.path);
+                if (!resolved.ok) {
+                    return { success: false, error: resolved.error };
+                }
+                const buffer = await readFile(resolved.canonicalFile);
+                return { success: true, content: buffer.toString('base64') };
+            } catch (error) {
+                logger.debug('Failed to read file:', error);
+                return { success: false, error: error instanceof Error ? error.message : 'Failed to read file' };
+            }
+        }
+
+        // Machine-scoped handler (workingDirectory === null)
         const validation = checkPath(data.path);
         if (!validation.valid) {
             return { success: false, error: validation.error };
