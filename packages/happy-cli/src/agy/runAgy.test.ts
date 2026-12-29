@@ -388,4 +388,87 @@ describe('Antigravity Happy runner integration', () => {
     expect(fixture.backend.cancel).not.toHaveBeenCalled();
   });
 
+  it('auto-resumes after an in-band AGY 429 throttling window and clears rateLimitRetry state', async () => {
+    let agentState: Record<string, any> = {};
+    fixture.session.updateAgentState.mockImplementation((updater: (s: Record<string, any>) => Record<string, any>) => {
+      agentState = updater(agentState);
+    });
+
+    await begin();
+    const resetAtIso = new Date(Date.now() + 1_200).toISOString();
+    fixture.backend.sendPrompt.mockImplementationOnce(async (_id: string, text: string) => {
+      fixture.calls.push({ text, attempt: 1 });
+      const errText = `request failed (code 429): {"error":{"code":"agy_subscription_share_exceeded","message":"Quota reached. It resets at ${resetAtIso}.","details":{"windows":[{"group":"gemini","kind":"weekly","resetAt":"${resetAtIso}"}]}}}`;
+      for (const fn of fixture.listeners) fn({ type: 'model-output', textDelta: errText });
+    });
+
+    user('run the build');
+
+    await vi.waitFor(() => expect(agentState.rateLimitRetry).toMatchObject({
+      statusCode: 429,
+      status: 'waiting',
+      provider: 'agy',
+      attempt: 1,
+      delaySource: 'provider',
+    }));
+    expect(fixture.calls).toHaveLength(1);
+
+    // Wait for automatic resumption after throttling window (+2s safety buffer).
+    await vi.waitFor(() => expect(fixture.calls).toHaveLength(2), { timeout: 6_000 });
+    expect(fixture.calls[1].text).toBe('run the build');
+    await vi.waitFor(() => expect(agentState.rateLimitRetry).toBeUndefined());
+  });
+
+  it('retries immediately on retry-rate-limit RPC and sends continuation prompt when tools already ran', async () => {
+    let agentState: Record<string, any> = {};
+    fixture.session.updateAgentState.mockImplementation((updater: (s: Record<string, any>) => Record<string, any>) => {
+      agentState = updater(agentState);
+    });
+
+    await begin();
+    fixture.backend.sendPrompt.mockImplementationOnce(async (_id: string, text: string) => {
+      fixture.calls.push({ text, attempt: 1 });
+      for (const fn of fixture.listeners) fn({ type: 'tool-call', callId: 'c1', toolName: 'Read', args: { file_path: 'a.ts' } });
+      for (const fn of fixture.listeners) fn({ type: 'tool-result', callId: 'c1', toolName: 'Read', result: 'ok', isError: false });
+      throw new Error('HTTP 429 Too Many Requests. Retry after 10 minutes.');
+    });
+
+    user('refactor a.ts');
+    await vi.waitFor(() => expect(agentState.rateLimitRetry?.status).toBe('waiting'));
+    const retryId = agentState.rateLimitRetry.id;
+
+    const rpcResult = await fixture.rpc.get('retry-rate-limit')!({
+      action: 'retry_now',
+      id: retryId,
+      model: 'Gemini Flash',
+    });
+    expect(rpcResult).toEqual({ ok: true, status: 'retrying' });
+
+    await vi.waitFor(() => expect(fixture.calls).toHaveLength(2));
+    expect(fixture.calls[1].text).toContain('Continue from where you left off');
+    expect(fixture.calls[1].model).toBe('Gemini Flash');
+    await vi.waitFor(() => expect(agentState.rateLimitRetry).toBeUndefined());
+  });
+
+  it('cancels pending 429 auto-retry when the user sends a fresh chat message', async () => {
+    let agentState: Record<string, any> = {};
+    fixture.session.updateAgentState.mockImplementation((updater: (s: Record<string, any>) => Record<string, any>) => {
+      agentState = updater(agentState);
+    });
+
+    await begin();
+    fixture.backend.sendPrompt.mockImplementationOnce(async (_id: string, text: string) => {
+      fixture.calls.push({ text });
+      throw new Error('HTTP 429 Too Many Requests. Retry after 5 minutes.');
+    });
+
+    user('first prompt');
+    await vi.waitFor(() => expect(agentState.rateLimitRetry?.status).toBe('waiting'));
+
+    user('different prompt instead');
+    await vi.waitFor(() => expect(fixture.calls).toHaveLength(2));
+    expect(fixture.calls[1].text).toBe('different prompt instead');
+    await vi.waitFor(() => expect(agentState.rateLimitRetry).toBeUndefined());
+  });
+
 });

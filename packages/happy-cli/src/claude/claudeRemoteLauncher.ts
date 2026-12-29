@@ -3,16 +3,22 @@ import { Session } from "./session";
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
 import { RemoteModeDisplay } from "@/ui/ink/RemoteModeDisplay";
 import React from "react";
-import { claudeRemote } from "./claudeRemote";
+import { claudeRemote, type ClaudeRateLimitRetryAction } from "./claudeRemote";
 import { claudeProviderAuthErrorMessage } from './utils/providerAuth';
 import { PermissionHandler } from "./utils/permissionHandler";
 import { mergeUsageLimits } from "./utils/usageLimits";
+import { RateLimitRetryController } from "@/utils/RateLimitRetryController";
+import {
+    detectRateLimitFromError,
+    RATE_LIMIT_CONTINUATION_PROMPT,
+} from "@/utils/rateLimitRetry";
+import { normalizeRemotePermissionMode } from "./utils/permissionMode";
 import { Future } from "@/utils/future";
 import { SDKAssistantMessage, SDKMessage, SDKUserMessage } from "./sdk";
 import { formatClaudeMessageForInk } from "@/ui/messageFormatterInk";
 import { logger } from "@/ui/logger";
 import { SDKToLogConverter } from "./utils/sdkToLogConverter";
-import { EnhancedMode } from "./loop";
+import { EnhancedMode, type ClaudeEffort } from "./loop";
 import { RawJSONLines } from "@/claude/types";
 import { OutgoingMessageQueue } from "./utils/OutgoingMessageQueue";
 import { getToolName } from "./utils/getToolName";
@@ -26,6 +32,17 @@ interface PermissionsField {
     result: 'approved' | 'denied';
     mode?: 'default' | 'acceptEdits' | 'bypassPermissions' | 'plan';
     allowedTools?: string[];
+}
+
+const VALID_CLAUDE_EFFORTS = new Set<ClaudeEffort>(['low', 'medium', 'high', 'xhigh', 'max']);
+
+function normalizeClaudeEffortOverride(
+    value: string | null | undefined,
+    fallback: ClaudeEffort | undefined,
+): ClaudeEffort | undefined {
+    if (value === undefined) return fallback;
+    if (value === null) return undefined;
+    return VALID_CLAUDE_EFFORTS.has(value as ClaudeEffort) ? (value as ClaudeEffort) : fallback;
 }
 
 export async function claudeRemoteLauncher(session: Session): Promise<'switch' | 'exit'> {
@@ -80,8 +97,10 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
     let exitReason: 'switch' | 'exit' | null = null;
     let abortController: AbortController | null = null;
     let abortFuture: Future<void> | null = null;
+    let rateLimitRetry: RateLimitRetryController | null = null;
 
     async function abort() {
+        rateLimitRetry?.cancel('abort');
         if (abortController && !abortController.signal.aborted) {
             abortController.abort();
         }
@@ -109,6 +128,11 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
 
     // Create permission handler
     const permissionHandler = new PermissionHandler(session);
+    rateLimitRetry = new RateLimitRetryController(session.client, { provider: 'claude' });
+    rateLimitRetry.resetOrphaned();
+    session.queue.setOnMessage?.(() => {
+        rateLimitRetry?.cancel('user_message');
+    });
 
     // Drop any permission requests left over in agent state from a
     // previous CLI process that died while a tool prompt was open. The
@@ -286,6 +310,9 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             message: MessageParam['content'];
             mode: EnhancedMode;
         } | null = null;
+        const lastDispatchedTurn: { current: { message: MessageParam['content']; mode: EnhancedMode } | null } = {
+            current: null,
+        };
 
         // Track session ID to detect when it actually changes
         // This prevents context loss when mode changes (permission mode, model, etc.)
@@ -332,6 +359,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         if (pending) {
                             let p = pending;
                             pending = null;
+                            lastDispatchedTurn.current = p;
+                            rateLimitRetry?.clearPublishedState();
                             permissionHandler.handleModeChange(p.mode.permissionMode);
                             return p;
                         }
@@ -347,6 +376,7 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                             }
                             modeHash = msg.hash;
                             mode = msg.mode;
+                            rateLimitRetry?.clearPublishedState();
                             permissionHandler.handleModeChange(mode.permissionMode);
 
                             // Per-message attachments are already claimed by the message
@@ -379,16 +409,20 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                                 }
                                 contentBlocks.push({ type: 'text' as const, text: msg.message });
                                 logger.debug(`[remote] Combined ${contentBlocks.length - 1} image(s) with text message`);
-                                return {
+                                const dispatched = {
                                     message: contentBlocks,
                                     mode: msg.mode,
                                 };
+                                lastDispatchedTurn.current = dispatched;
+                                return dispatched;
                             }
 
-                            return {
+                            const dispatched = {
                                 message: msg.message,
                                 mode: msg.mode
-                            }
+                            };
+                            lastDispatchedTurn.current = dispatched;
+                            return dispatched;
                         }
 
                         // Exit
@@ -434,6 +468,57 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                         logger.debug('[remote]: Session reset');
                         session.clearSessionId();
                     },
+                    onTurnSuccess: () => {
+                        rateLimitRetry?.resetAttempts();
+                    },
+                    onRateLimit: async (detection, context): Promise<ClaudeRateLimitRetryAction> => {
+                        if (!rateLimitRetry) return { kind: 'cancelled' };
+                        const outcome = await rateLimitRetry.waitForRetry(detection, {
+                            signal: controller.signal,
+                        });
+                        if (exitReason || controller.signal.aborted) {
+                            return { kind: 'cancelled' };
+                        }
+                        if (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now') {
+                            const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+                            const nextMode: EnhancedMode = {
+                                ...context.mode,
+                                ...(overrides?.model !== undefined ? { model: overrides.model ?? undefined } : {}),
+                                ...(overrides?.effort !== undefined
+                                    ? { effort: normalizeClaudeEffortOverride(overrides.effort, context.mode.effort) }
+                                    : {}),
+                                ...(overrides?.permissionMode
+                                    ? { permissionMode: normalizeRemotePermissionMode(overrides.permissionMode) ?? context.mode.permissionMode }
+                                    : {}),
+                            };
+                            const retryContent: MessageParam['content'] = context.hadToolActivity
+                                ? RATE_LIMIT_CONTINUATION_PROMPT
+                                : context.message;
+                            session.client.sendSessionEvent({
+                                type: 'message',
+                                message: outcome.kind === 'retry_now'
+                                    ? 'Retrying now after rate limit (429)...'
+                                    : 'Rate limit (429) wait finished. Resuming automatically...',
+                            });
+                            const modeChanged =
+                                nextMode.model !== context.mode.model
+                                || nextMode.effort !== context.mode.effort
+                                || nextMode.permissionMode !== context.mode.permissionMode;
+                            rateLimitRetry.clearPublishedState();
+                            if (modeChanged) {
+                                pending = { message: retryContent, mode: nextMode };
+                                return { kind: 'restart_with_pending' };
+                            }
+                            return { kind: 'retry_in_stream', message: retryContent };
+                        }
+                        if (outcome.reason === 'max_attempts') {
+                            session.client.sendSessionEvent({
+                                type: 'message',
+                                message: 'Rate limit (429) automatic retry limit reached. Send a message to try again.',
+                            });
+                        }
+                        return { kind: 'cancelled' };
+                    },
                     onReady: async (status) => {
                         // Assistant messages are queued until the next tick. Deliver
                         // them before closing an auth-failed turn, or the close can
@@ -469,6 +554,36 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
                     if (authMessage) await messageQueue.flush();
                     session.client.closeClaudeSessionTurn('failed');
                     session.client.sendSessionEvent({ type: 'message', message: authMessage ?? launchFailureMessage(e) });
+                    const rateLimitDetection = !authMessage ? detectRateLimitFromError(e) : null;
+                    const failedTurn = lastDispatchedTurn.current;
+                    if (rateLimitDetection && failedTurn && rateLimitRetry) {
+                        const outcome = await rateLimitRetry.waitForRetry(rateLimitDetection, {
+                            signal: controller.signal,
+                        });
+                        if (!exitReason && (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now')) {
+                            const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+                            const nextMode: EnhancedMode = {
+                                ...failedTurn.mode,
+                                ...(overrides?.model !== undefined ? { model: overrides.model ?? undefined } : {}),
+                                ...(overrides?.effort !== undefined
+                                    ? { effort: normalizeClaudeEffortOverride(overrides.effort, failedTurn.mode.effort) }
+                                    : {}),
+                                ...(overrides?.permissionMode
+                                    ? { permissionMode: normalizeRemotePermissionMode(overrides.permissionMode) ?? failedTurn.mode.permissionMode }
+                                    : {}),
+                            };
+                            pending = {
+                                message: failedTurn.message,
+                                mode: nextMode,
+                            };
+                            session.client.sendSessionEvent({
+                                type: 'message',
+                                message: outcome.kind === 'retry_now'
+                                    ? 'Retrying now after rate limit (429)...'
+                                    : 'Rate limit (429) wait finished. Resuming automatically...',
+                            });
+                        }
+                    }
                     continue;
                 }
             } finally {
@@ -512,6 +627,8 @@ export async function claudeRemoteLauncher(session: Session): Promise<'switch' |
             }
         }
     } finally {
+        session.queue.setOnMessage?.(null);
+        rateLimitRetry?.cancel('shutdown');
 
         // Clean up permission handler
         permissionHandler.reset();

@@ -20,6 +20,13 @@ import { initialMachineMetadata } from '@/daemon/run';
 import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { RateLimitRetryController } from '@/utils/RateLimitRetryController';
+import {
+  detectRateLimitFromAssistantText,
+  detectRateLimitFromError,
+  RATE_LIMIT_CONTINUATION_PROMPT,
+  type RateLimitDetection,
+} from '@/utils/rateLimitRetry';
 import { hashObject } from '@/utils/deterministicJson';
 import { projectPath } from '@/projectPath';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
@@ -138,6 +145,7 @@ export async function runGemini(opts: {
   // Permission handler declared here so it can be updated in onSessionSwap callback
   // (assigned later after Happy server setup)
   let permissionHandler: GeminiPermissionHandler;
+  let rateLimitRetry: RateLimitRetryController;
 
   // Session swap synchronization to prevent race conditions during message processing
   // When a swap is requested during processing, it's queued and applied after the current cycle
@@ -155,6 +163,7 @@ export async function runGemini(opts: {
       if (permissionHandler) {
         permissionHandler.updateSession(pendingSessionSwap);
       }
+      rateLimitRetry?.updateSession(pendingSessionSwap);
       pendingSessionSwap = null;
     }
   };
@@ -177,10 +186,13 @@ export async function runGemini(opts: {
         if (permissionHandler) {
           permissionHandler.updateSession(newSession);
         }
+        rateLimitRetry?.updateSession(newSession);
       }
     }
   });
   session = initialSession;
+  rateLimitRetry = new RateLimitRetryController(session, { provider: 'gemini' });
+  rateLimitRetry.resetOrphaned();
 
   // Report to daemon (only if we have a real session)
   if (response) {
@@ -285,6 +297,7 @@ export async function runGemini(opts: {
       model: messageModel,
       originalUserMessage, // Store original message separately
     };
+    rateLimitRetry.cancel('user_message');
     messageQueue.push(fullPrompt, mode);
     
     // Record user message in conversation history for context preservation
@@ -351,6 +364,7 @@ export async function runGemini(opts: {
 
   async function handleAbort() {
     logger.debug('[Gemini] Abort requested - stopping current task');
+    rateLimitRetry.cancel('abort');
     
     // Send turn_aborted event (like Codex) when abort is requested
     session.sendAgentMessage('gemini', {
@@ -999,6 +1013,11 @@ export async function runGemini(opts: {
 
       // Mark that we're processing a message to synchronize session swaps
       isProcessingMessage = true;
+      rateLimitRetry.clearPublishedState();
+      let rateLimitDetection: RateLimitDetection | null = null;
+      let turnAborted = false;
+      let turnFailed = false;
+      let turnHadTools = false;
 
       try {
         if (first || !wasSessionCreated) {
@@ -1125,6 +1144,11 @@ export async function runGemini(opts: {
               throw promptError; // Don't retry quota errors
             }
             
+            // Let the session-level RateLimitRetryController own 429 throttling waits.
+            if (detectRateLimitFromError(promptError)) {
+              throw promptError;
+            }
+
             // Check if this is a retryable error (empty response, internal error -32603)
             const isEmptyResponseError = errorDetails.includes('empty response') || 
                                          errorDetails.includes('Model stream ended');
@@ -1152,9 +1176,18 @@ export async function runGemini(opts: {
         if (first) {
           first = false;
         }
+        rateLimitDetection = detectRateLimitFromAssistantText(accumulatedResponse);
+        if (rateLimitDetection) {
+          turnFailed = true;
+        }
       } catch (error) {
         logger.debug('[gemini] Error in gemini session:', error);
         const isAbortError = error instanceof Error && error.name === 'AbortError';
+        turnAborted = isAbortError;
+        turnFailed = !isAbortError;
+        if (!isAbortError) {
+          rateLimitDetection = detectRateLimitFromError(error);
+        }
 
         if (isAbortError) {
           messageBuffer.addMessage('Aborted by user', 'status');
@@ -1276,6 +1309,7 @@ export async function runGemini(opts: {
         });
         
         // Reset tracking flags
+        turnHadTools = hadToolCallInTurn;
         hadToolCallInTurn = false;
         pendingChangeTitle = false;
         changeTitleCompleted = false;
@@ -1284,8 +1318,13 @@ export async function runGemini(opts: {
         thinking = false;
         session.keepAlive(thinking, 'remote');
         
-        // Use same logic as Codex - emit ready if idle (no pending operations, no queue)
-        emitReadyIfIdle();
+        if (!(rateLimitDetection && !turnAborted && !shouldExit)) {
+          if (!turnFailed && !turnAborted) {
+            rateLimitRetry.resetAttempts();
+          }
+          // Use same logic as Codex - emit ready if idle (no pending operations, no queue)
+          emitReadyIfIdle();
+        }
 
         // Message processing complete - safe to apply any pending session swap
         isProcessingMessage = false;
@@ -1293,11 +1332,45 @@ export async function runGemini(opts: {
 
         logger.debug(`[gemini] Main loop: turn completed, continuing to next iteration (queue size: ${messageQueue.size()})`);
       }
+
+      if (rateLimitDetection && !turnAborted && !shouldExit) {
+        const outcome = await rateLimitRetry.waitForRetry(rateLimitDetection, {
+          signal: abortController.signal,
+        });
+        if (shouldExit) break;
+        if (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now') {
+          const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+          const nextMode: GeminiMode = {
+            ...message.mode,
+            ...(overrides?.model !== undefined ? { model: overrides.model ?? undefined } : {}),
+            ...(overrides?.permissionMode ? { permissionMode: overrides.permissionMode as PermissionMode } : {}),
+          };
+          const nextHash = hashObject({ permissionMode: nextMode.permissionMode, model: nextMode.model });
+          pending = turnHadTools
+            ? { ...message, message: RATE_LIMIT_CONTINUATION_PROMPT, mode: { ...nextMode, originalUserMessage: RATE_LIMIT_CONTINUATION_PROMPT }, hash: nextHash }
+            : { ...message, mode: nextMode, hash: nextHash };
+          session.sendSessionEvent({
+            type: 'message',
+            message: outcome.kind === 'retry_now'
+              ? 'Retrying now after rate limit (429)...'
+              : 'Rate limit (429) wait finished. Resuming automatically...',
+          });
+          continue;
+        }
+        if (outcome.reason === 'max_attempts') {
+          session.sendSessionEvent({
+            type: 'message',
+            message: 'Rate limit (429) automatic retry limit reached. Send a message to try again.',
+          });
+        }
+        emitReadyIfIdle();
+      }
     }
 
   } finally {
     // Clean up resources
     logger.debug('[gemini]: Final cleanup start');
+    rateLimitRetry.cancel('shutdown');
 
     // Cancel offline reconnection if still running
     if (reconnectionHandle) {

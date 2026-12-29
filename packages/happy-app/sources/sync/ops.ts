@@ -61,6 +61,19 @@ interface SessionGoalActionRequest {
     objective?: string;
 }
 
+export interface SessionRateLimitRetryActionRequest {
+    action: 'retry_now' | 'cancel';
+    id?: string;
+    model?: string | null;
+    effort?: string | null;
+    permissionMode?: string | null;
+}
+
+export interface SessionRateLimitRetryActionResponse {
+    ok: boolean;
+    status?: 'retrying' | 'cancelled' | 'not_found';
+}
+
 // Bash operation types
 interface SessionBashRequest {
     command: string;
@@ -984,6 +997,27 @@ export async function sessionGoalAction(
         action,
         ...(objective !== undefined ? { objective } : {}),
     } satisfies SessionGoalActionRequest);
+}
+
+/**
+ * Trigger an immediate retry or cancel a scheduled 429 rate-limit auto-retry.
+ */
+export async function sessionRateLimitRetryAction(
+    sessionId: string,
+    action: SessionRateLimitRetryActionRequest['action'],
+    options?: Omit<SessionRateLimitRetryActionRequest, 'action'>,
+): Promise<SessionRateLimitRetryActionResponse> {
+    return await apiSocket.sessionRPC<SessionRateLimitRetryActionResponse, SessionRateLimitRetryActionRequest>(
+        sessionId,
+        'retry-rate-limit',
+        {
+            action,
+            ...(options?.id !== undefined ? { id: options.id } : {}),
+            ...(options?.model !== undefined ? { model: options.model } : {}),
+            ...(options?.effort !== undefined ? { effort: options.effort } : {}),
+            ...(options?.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
+        },
+    );
 }
 
 /**

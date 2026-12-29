@@ -399,4 +399,38 @@ describe('AgentGoalStatusSchema', () => {
         expect(Object.hasOwn(state.activeWorkflows ?? {}, 'constructor')).toBe(true);
         expect(state.activeWorkflows?.__proto__.taskId).toBe('reserved-task');
     });
+
+    it('parses rateLimitRetry and degrades malformed snapshots without breaking AgentState', () => {
+        const valid = AgentStateSchema.parse({
+            rateLimitRetry: {
+                id: 'retry-429-1',
+                statusCode: 429,
+                status: 'waiting',
+                detectedAt: 1700000000000,
+                retryAt: 1700000120000,
+                retryAfterMs: 120000,
+                attempt: 2,
+                provider: 'agy',
+                message: 'Shared Gemini weekly quota exceeded',
+                delaySource: 'provider',
+            },
+        });
+        expect(valid.rateLimitRetry).toMatchObject({
+            id: 'retry-429-1',
+            statusCode: 429,
+            status: 'waiting',
+            attempt: 2,
+            provider: 'agy',
+        });
+
+        const malformed = AgentStateSchema.parse({
+            controlledByUser: false,
+            requests: {
+                perm: { tool: 'Bash', arguments: {} },
+            },
+            rateLimitRetry: { id: '', status: 'bogus', retryAt: 'nope' },
+        });
+        expect(malformed.requests?.perm.tool).toBe('Bash');
+        expect(malformed.rateLimitRetry).toBeUndefined();
+    });
 });

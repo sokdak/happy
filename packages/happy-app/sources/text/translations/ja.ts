@@ -18,6 +18,17 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const ja: TranslationStructure = {
+    rateLimitRetry: {
+        title: ({ statusCode }: { statusCode: number }) => `レート制限 (${statusCode})`,
+        titleWithAttempt: ({ statusCode, attempt }: { statusCode: number; attempt: number }) => `レート制限 (${statusCode}) · 試行 #${attempt}`,
+        autoRetryInWithTime: ({ countdown, time }: { countdown: string; time: string }) => `${countdown}後に自動再試行 (${time})`,
+        autoRetryIn: ({ countdown }: { countdown: string }) => `${countdown}後に自動再試行`,
+        autoRetrySoon: 'まもなく自動再試行します…',
+        retryingNow: '今すぐ再試行中…',
+        retryNow: '今すぐ再試行',
+        cancelAutoRetry: '自動再試行をキャンセル',
+        actionFailed: 'レート制限の再試行状態を更新できませんでした。',
+    },
     sessionBrowser: {
         title: 'セッションブラウザー',
         openLink: 'リンクを開く',

@@ -1743,6 +1743,29 @@ describe('persistent Antigravity ACP', () => {
       await expect(backend.sendPrompt('', 'turn 5 denied')).rejects.toThrow('permission was denied');
       expect(agent.child.kill).toHaveBeenCalled();
     });
+
+    it('preserves JSON-RPC error.data details for downstream 429 rate-limit detection', async () => {
+      const { backend, agent } = setup();
+      agent.setHandler((rpc, fallback) => {
+        if (rpc.method === 'session/prompt') {
+          agent.stdout.write(JSON.stringify({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            error: {
+              code: -32603,
+              message: 'Internal error',
+              data: {
+                details: 'request failed (code 429): {"error":{"code":"agy_subscription_share_exceeded","message":"Quota reached","details":{"windows":[{"resetAt":"2026-12-29T07:12:58.000Z"}]}}}',
+              },
+            },
+          }) + '\n');
+          return;
+        }
+        fallback(rpc);
+      });
+
+      await expect(backend.sendPrompt('', 'hello')).rejects.toThrow('agy_subscription_share_exceeded');
+    });
   });
 
 });

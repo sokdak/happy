@@ -15,6 +15,17 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
  * Must match the exact structure of the English translations
  */
 export const it: TranslationStructure = {
+    rateLimitRetry: {
+        title: ({ statusCode }: { statusCode: number }) => `Limite di frequenza (${statusCode})`,
+        titleWithAttempt: ({ statusCode, attempt }: { statusCode: number; attempt: number }) => `Limite di frequenza (${statusCode}) · Tentativo #${attempt}`,
+        autoRetryInWithTime: ({ countdown, time }: { countdown: string; time: string }) => `Nuovo tentativo automatico tra ${countdown} (${time})`,
+        autoRetryIn: ({ countdown }: { countdown: string }) => `Nuovo tentativo automatico tra ${countdown}`,
+        autoRetrySoon: 'Nuovo tentativo automatico a breve…',
+        retryingNow: 'Nuovo tentativo in corso…',
+        retryNow: 'Riprova ora',
+        cancelAutoRetry: 'Annulla il tentativo automatico',
+        actionFailed: 'Impossibile aggiornare lo stato del tentativo.',
+    },
     sessionBrowser: {
         title: 'Browser della sessione',
         openLink: 'Apri link',

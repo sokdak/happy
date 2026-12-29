@@ -126,6 +126,38 @@ function mergeDefinedArgs(
   return merged;
 }
 
+function extractAgyAcpErrorMessage(error: unknown): string {
+  if (!error || typeof error !== 'object') {
+    return typeof error === 'string' && error.trim() ? error : 'Antigravity ACP failed';
+  }
+  const record = error as Record<string, unknown>;
+  const baseMessage = typeof record.message === 'string' && record.message.trim()
+    ? record.message.trim()
+    : '';
+  const data = record.data;
+  let dataText = '';
+  if (typeof data === 'string' && data.trim()) {
+    dataText = data.trim();
+  } else if (data && typeof data === 'object') {
+    const dataRecord = data as Record<string, unknown>;
+    if (typeof dataRecord.details === 'string' && dataRecord.details.trim()) {
+      dataText = dataRecord.details.trim();
+    } else if (typeof dataRecord.message === 'string' && dataRecord.message.trim()) {
+      dataText = dataRecord.message.trim();
+    } else {
+      try {
+        dataText = JSON.stringify(data);
+      } catch {
+        dataText = '';
+      }
+    }
+  }
+  if (baseMessage && dataText && !baseMessage.includes(dataText)) {
+    return `${baseMessage}: ${dataText}`;
+  }
+  return baseMessage || dataText || 'Antigravity ACP failed';
+}
+
 function argsEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
@@ -971,8 +1003,7 @@ export class AgyAcpBackend implements AgentBackend {
           this.sessionAcceptingEvents = true;
         }
       }
-      const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
-        ? error.message : 'Antigravity ACP failed';
+      const message = extractAgyAcpErrorMessage(error);
       const detail = sanitizeDiagnosticText(message, 2_000);
       this.emit({ type: 'status', status: 'error', detail });
       throw new Error(detail);

@@ -15,6 +15,17 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const en = {
+    rateLimitRetry: {
+        title: ({ statusCode }: { statusCode: number }) => `Rate limited (${statusCode})`,
+        titleWithAttempt: ({ statusCode, attempt }: { statusCode: number; attempt: number }) => `Rate limited (${statusCode}) · Attempt #${attempt}`,
+        autoRetryInWithTime: ({ countdown, time }: { countdown: string; time: string }) => `Auto-retrying in ${countdown} (${time})`,
+        autoRetryIn: ({ countdown }: { countdown: string }) => `Auto-retrying in ${countdown}`,
+        autoRetrySoon: 'Auto-retrying shortly…',
+        retryingNow: 'Retrying now…',
+        retryNow: 'Retry now',
+        cancelAutoRetry: 'Cancel automatic retry',
+        actionFailed: 'Could not update the rate-limit retry state.',
+    },
     sessionBrowser: {
         title: 'Session browser',
         openLink: 'Open link',

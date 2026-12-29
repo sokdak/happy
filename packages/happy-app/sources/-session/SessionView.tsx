@@ -2,6 +2,8 @@ import { AgentContentView } from '@/components/AgentContentView';
 import { MobileGlassBackdrop } from '@/components/MobileGlass';
 import { AgentGoalBar, type AgentGoalAction } from '@/components/AgentGoalBar';
 import { AgentQuestionBanner } from '@/components/AgentQuestionBanner';
+import { RateLimitRetryBanner, type RateLimitRetryBannerAction } from '@/components/RateLimitRetryBanner';
+import { resolveVisibleRateLimitRetry } from '@/components/rateLimitRetryBannerModel';
 import { AgentInput } from '@/components/AgentInput';
 import { resolveVisibleAgentGoalStatus } from '@/components/agentGoalStatus';
 import type { MultiTextInputHandle } from '@/components/MultiTextInput';
@@ -28,7 +30,7 @@ import { useImagePicker } from '@/hooks/useImagePicker';
 import { Modal } from '@/modal';
 import { voiceHooks } from '@/realtime/hooks/voiceHooks';
 import { getCurrentVoiceConversationId, getCurrentVoiceSessionDurationSeconds, startRealtimeSession, stopRealtimeSession } from '@/realtime/RealtimeSession';
-import { sessionAbort, sessionCancelCommunication, sessionGoalAction, sessionSetAgentModes, spawnSideChat, sessionKill, sessionArchive } from '@/sync/ops';
+import { sessionAbort, sessionCancelCommunication, sessionGoalAction, sessionRateLimitRetryAction, sessionSetAgentModes, spawnSideChat, sessionKill, sessionArchive } from '@/sync/ops';
 import { dismissPendingChat, getPendingChat, setPendingChatDraft, submitPendingChat, usePendingChat, type PendingChat } from '@/sync/pendingChats';
 import { claimComposerFocus } from '@/utils/composerFocus';
 import { storage, useIsDataReady, useLocalSetting, useLocalSettingMutable, useRealtimeStatus, useSessionGitStatus, useSessionMessages, useSessionPendingCommunications, useSessionAvatar, useSessionUsage, useSetting, useSideChatSessions } from '@/sync/storage';
@@ -1194,6 +1196,44 @@ export function SessionViewLoaded({
         session?.metadata?.claudeSessionId,
         session?.metadata?.codexThreadId,
     ]);
+    const visibleRateLimitRetry = React.useMemo(() => (
+        session ? resolveVisibleRateLimitRetry(session) : null
+    ), [
+        session?.agentState?.rateLimitRetry,
+        session?.presence,
+    ]);
+    const [rateLimitActionInFlight, setRateLimitActionInFlight] = React.useState<RateLimitRetryBannerAction | null>(null);
+    React.useEffect(() => {
+        setRateLimitActionInFlight(null);
+    }, [visibleRateLimitRetry?.id, visibleRateLimitRetry?.status]);
+    const handleRateLimitRetryAction = React.useCallback(async (action: RateLimitRetryBannerAction) => {
+        if (!sessionId || !visibleRateLimitRetry) return;
+        setRateLimitActionInFlight(action);
+        try {
+            await sessionRateLimitRetryAction(sessionId, action, {
+                id: visibleRateLimitRetry.id,
+                ...(action === 'retry_now' ? {
+                    model: modelMode?.key ?? session?.modelMode ?? undefined,
+                    effort: effortLevel?.key ?? session?.effortLevel ?? undefined,
+                    permissionMode: permissionMode?.key ?? session?.permissionMode ?? undefined,
+                } : {}),
+            });
+        } catch (error) {
+            console.error('Failed to perform rate-limit retry action', error);
+            Modal.alert(t('common.error'), t('rateLimitRetry.actionFailed'));
+        } finally {
+            setRateLimitActionInFlight(null);
+        }
+    }, [
+        sessionId,
+        visibleRateLimitRetry,
+        modelMode?.key,
+        session?.modelMode,
+        effortLevel?.key,
+        session?.effortLevel,
+        permissionMode?.key,
+        session?.permissionMode,
+    ]);
     const [goalActionInFlight, setGoalActionInFlight] = React.useState<AgentGoalAction | null>(null);
     const handleGoalAction = React.useCallback(async (action: AgentGoalAction) => {
         await performAgentGoalAction({
@@ -1383,6 +1423,17 @@ export function SessionViewLoaded({
     const input = (
         <>
             {inactiveHint}
+            {visibleRateLimitRetry && (
+                <AnimatedFade visible={showBottomDockDetails}>
+                    <CenteredInputWidth horizontalPadding={sessionInputHorizontalPadding}>
+                        <RateLimitRetryBanner
+                            retry={visibleRateLimitRetry}
+                            inFlightAction={rateLimitActionInFlight}
+                            onAction={handleRateLimitRetryAction}
+                        />
+                    </CenteredInputWidth>
+                </AnimatedFade>
+            )}
             {visibleAgentGoal && (
                 <AnimatedFade visible={showBottomDockDetails}>
                     <CenteredInputWidth horizontalPadding={sessionInputHorizontalPadding}>

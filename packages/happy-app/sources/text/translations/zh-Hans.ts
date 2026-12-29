@@ -17,6 +17,17 @@ function plural({ count, singular, plural }: { count: number; singular: string; 
 }
 
 export const zhHans: TranslationStructure = {
+    rateLimitRetry: {
+        title: ({ statusCode }: { statusCode: number }) => `触发限流 (${statusCode})`,
+        titleWithAttempt: ({ statusCode, attempt }: { statusCode: number; attempt: number }) => `触发限流 (${statusCode}) · 第 ${attempt} 次重试`,
+        autoRetryInWithTime: ({ countdown, time }: { countdown: string; time: string }) => `将在 ${countdown} 后自动重试 (${time})`,
+        autoRetryIn: ({ countdown }: { countdown: string }) => `将在 ${countdown} 后自动重试`,
+        autoRetrySoon: '即将自动重试…',
+        retryingNow: '正在立即重试…',
+        retryNow: '立即重试',
+        cancelAutoRetry: '取消自动重试',
+        actionFailed: '无法更新限流重试状态。',
+    },
     sessionBrowser: {
         title: '会话浏览器',
         openLink: '打开链接',
