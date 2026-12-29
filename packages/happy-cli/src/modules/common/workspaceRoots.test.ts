@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { BrowserContext } from 'playwright-core';
 import { handleWorkspaceFilePreview } from './filePreview';
 import { discoverGitWorkspace, resolveWorkspaceFile, translatePosixPathOnWindows } from './workspaceRoots';
@@ -146,7 +146,7 @@ describe('workspaceRoots and worktree file preview', () => {
         expect(translatePosixPathOnWindows('/home/Alice/desktop/dev/repo/index.html', {
             platform: 'win32',
             homeDir: 'C:\\Users\\Alice',
-        })).toBe(join('C:\\Users\\Alice', 'desktop/dev/repo/index.html'));
+        })).toBe(win32.join('C:\\Users\\Alice', 'desktop/dev/repo/index.html'));
 
         expect(translatePosixPathOnWindows('/C:/Users/Alice/index.html', {
             platform: 'win32',

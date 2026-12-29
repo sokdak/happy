@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { isPathWithin, normalizeWindowsDrivePrefix } from './pathSecurity';
 
 export interface GitWorkspaceRoots {
@@ -37,11 +37,11 @@ export function translatePosixPathOnWindows(
     }
 
     const home = options?.homeDir ?? homedir();
-    const homeUser = basename(home);
+    const homeUser = win32.basename(home);
     const homeMatch = stripped.match(/^\/home\/([^/]+)(\/.*)?$/);
     if (homeMatch && homeUser && homeMatch[1].toLowerCase() === homeUser.toLowerCase()) {
         const rest = homeMatch[2] ? homeMatch[2].replace(/^\/+/, '') : '';
-        return rest ? join(home, rest) : home;
+        return rest ? win32.join(home, rest) : home;
     }
 
     return stripped;
