@@ -21,6 +21,13 @@ import type { SessionEnvelope } from '@slopus/happy-wire';
 import { logger } from '@/ui/logger';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
 import { AgentUserInputHandler } from '@/utils/AgentUserInputHandler';
+import { RateLimitRetryController } from '@/utils/RateLimitRetryController';
+import {
+  detectRateLimitFromAssistantText,
+  detectRateLimitFromError,
+  RATE_LIMIT_CONTINUATION_PROMPT,
+  type RateLimitDetection,
+} from '@/utils/rateLimitRetry';
 import type { Metadata, PermissionMode, UserMessage } from '@/api/types';
 import { Credentials, readSettings } from '@/persistence';
 import { initialMachineMetadata } from '@/daemon/run';
@@ -110,6 +117,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
   let session: ApiSessionClient;
   let permissionHandler: AgyPermissionHandler | undefined;
   let userInputHandler: AgentUserInputHandler | undefined;
+  let rateLimitRetry: RateLimitRetryController | undefined;
   let inputReady = false;
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
     api,
@@ -121,6 +129,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
       session = newSession;
       permissionHandler?.updateSession(newSession);
       userInputHandler?.updateSession(newSession);
+      rateLimitRetry?.updateSession(newSession);
       // The offline stub discards metadata writes. Re-publish an ACP ID that
       // arrived before the real Happy session existed so this chat can resume.
       publishNativeSession(newSession);
@@ -163,6 +172,8 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
   let thinking = false;
   let foregroundTurnRunning = false;
   let errorReportedForCurrentTurn = false;
+  let turnHadToolActivity = false;
+  let turnLastTextSegment = '';
   const queuedQuestionItems = new Set<object>();
 
   let selectedModel = metadata.modelMode ?? DEFAULT_AGY_MODEL;
@@ -175,6 +186,10 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     () => sessionManager.getEffectiveTurnId(),
     () => sessionManager.nextEnvelopeTime(),
   );
+  rateLimitRetry = new RateLimitRetryController(session, { provider: 'agy', log });
+  if (reconnect) {
+    rateLimitRetry.resetOrphaned();
+  }
   const happyServer = transport === 'acp'
     ? await startAgyHappyMcp(() => session) : undefined;
   let backend: ReturnType<typeof createAgyBackend>;
@@ -274,8 +289,15 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     }
 
     if (msg.type === 'model-output' && msg.textDelta) {
+      if (foregroundTurnRunning) {
+        turnLastTextSegment = `${turnLastTextSegment}${msg.textDelta}`.slice(-8_192);
+      }
       messageBuffer.addMessage(msg.textDelta, 'assistant');
     } else if (msg.type === 'tool-call') {
+      if (foregroundTurnRunning) {
+        turnHadToolActivity = true;
+        turnLastTextSegment = '';
+      }
       const target =
         typeof msg.args.file_path === 'string'
           ? msg.args.file_path
@@ -381,6 +403,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     enqueueTail = enqueueTail.then(async () => {
       const attachments = await attachmentPromise;
       if (shouldExit || (!message.content.text && !attachments.length)) return;
+      rateLimitRetry?.cancel('user_message');
       messageBuffer.addMessage(message.content.text, 'user');
       messageQueue.push(message.content.text, turnSettings, attachments);
     }).catch(() => {
@@ -404,6 +427,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
 
   async function handleAbort() {
     log('Abort requested');
+    rateLimitRetry?.cancel('abort');
     messageQueue.queue = messageQueue.queue.filter(item => !queuedQuestionItems.has(item));
     queuedQuestionItems.clear();
     userInputHandler?.reset();
@@ -443,26 +467,39 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
     await backend.startSession();
     log('Backend ready');
 
+    type QueuedBatch = NonNullable<Awaited<ReturnType<typeof messageQueue.waitForMessagesAndGetAsString>>>;
+    let pendingBatch: QueuedBatch | null = null;
+
     while (!shouldExit) {
-      const waitSignal = abortController.signal;
-      const batch = await messageQueue.waitForMessagesAndGetAsString(waitSignal);
+      let batch: QueuedBatch | null = pendingBatch;
+      pendingBatch = null;
       if (!batch) {
-        if (shouldExit) break;
-        if (waitSignal.aborted) continue;
-        break;
+        const waitSignal = abortController.signal;
+        batch = await messageQueue.waitForMessagesAndGetAsString(waitSignal);
+        if (!batch) {
+          if (shouldExit) break;
+          if (waitSignal.aborted) continue;
+          break;
+        }
       }
       if (batch.signal?.aborted) {
         continue;
       }
 
       log('Processing queued Antigravity turn');
+      rateLimitRetry.clearPublishedState();
       backend.setModel(batch.mode.model);
       backend.setEffort(batch.mode.effort);
       backend.setPermissionMode(batch.mode.permissionMode);
       displayedModel = resolveAgyModelName(batch.mode.model, batch.mode.effort);
       if (hasTTY) messageBuffer.addMessage(`[MODEL:${displayedModel}]`, 'system');
       errorReportedForCurrentTurn = false;
+      turnHadToolActivity = false;
+      turnLastTextSegment = '';
       foregroundTurnRunning = true;
+      let rateLimitDetection: RateLimitDetection | null = null;
+      let turnCancelled = false;
+      let turnFailed = false;
       sendEnvelopes(sessionManager.startTurn());
       try {
         if (backend instanceof AgyAcpBackend) {
@@ -471,11 +508,21 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
           if (batch.attachments?.length) throw new Error('Image input requires the ACP transport');
           await backend.sendPrompt(process.cwd(), batch.message);
         }
-        sendEnvelopes(sessionManager.endTurn('completed'));
+        rateLimitDetection = detectRateLimitFromAssistantText(turnLastTextSegment);
+        if (rateLimitDetection) {
+          turnFailed = true;
+          log(`Turn rate-limited (429): ${rateLimitDetection.message}`);
+          sendEnvelopes(sessionManager.endTurn('failed'));
+        } else {
+          sendEnvelopes(sessionManager.endTurn('completed'));
+        }
       } catch (error) {
         if (error instanceof AgyCancelledError) {
+          turnCancelled = true;
           sendEnvelopes(sessionManager.endTurn('cancelled'));
         } else {
+          turnFailed = true;
+          rateLimitDetection = detectRateLimitFromError(error);
           const msg = error instanceof Error ? error.message : String(error);
           if (!errorReportedForCurrentTurn) {
             session.sendSessionEvent({ type: 'message', message: `Antigravity error: ${msg}` });
@@ -483,7 +530,7 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
           }
           log(`Turn ended: ${msg}`);
           sendEnvelopes(sessionManager.endTurn('failed'));
-          if (backend instanceof AgyAcpBackend) {
+          if (!rateLimitDetection && backend instanceof AgyAcpBackend) {
             backend.republishPausedQuestion();
           }
         }
@@ -492,12 +539,55 @@ export async function runAgy(opts: RunAgyOptions): Promise<void> {
       }
       thinking = false;
       session.keepAlive(false, 'remote');
+
+      if (rateLimitDetection && !turnCancelled && !shouldExit) {
+        const outcome = await rateLimitRetry.waitForRetry(rateLimitDetection, {
+          signal: abortController.signal,
+        });
+        if (shouldExit) break;
+        if (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now') {
+          const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+          const nextMode: TurnSettings = {
+            model: overrides?.model ?? batch.mode.model,
+            effort: normalizeAgyEffort(overrides?.effort !== undefined ? overrides.effort : batch.mode.effort),
+            permissionMode: overrides?.permissionMode
+              ? (normalizeRemotePermissionMode(overrides.permissionMode) ?? batch.mode.permissionMode)
+              : batch.mode.permissionMode,
+          };
+          selectedModel = nextMode.model;
+          selectedEffort = normalizeAgyEffort(nextMode.effort);
+          incomingPermissionMode = nextMode.permissionMode;
+          pendingBatch = turnHadToolActivity
+            ? { ...batch, message: RATE_LIMIT_CONTINUATION_PROMPT, attachments: undefined, mode: nextMode }
+            : { ...batch, mode: nextMode };
+          session.sendSessionEvent({
+            type: 'message',
+            message: outcome.kind === 'retry_now'
+              ? 'Retrying now after rate limit (429)...'
+              : 'Rate limit (429) wait finished. Resuming automatically...',
+          });
+          continue;
+        }
+        if (outcome.reason === 'max_attempts') {
+          session.sendSessionEvent({
+            type: 'message',
+            message: 'Rate limit (429) automatic retry limit reached. Send a message to try again.',
+          });
+        }
+        session.sendSessionEvent({ type: 'ready' });
+        continue;
+      }
+
+      if (!turnFailed && !turnCancelled) {
+        rateLimitRetry.resetAttempts();
+      }
       session.sendSessionEvent({ type: 'ready' });
     }
   } finally {
     process.off('SIGTERM', onSignal);
     process.off('SIGINT', onSignal);
     shouldExit = true;
+    rateLimitRetry?.cancel('shutdown');
     messageQueue.close();
     sendEnvelopes(sessionManager.flushPendingText());
     if (userInputHandler?.hasPending()) userInputHandler.reset();

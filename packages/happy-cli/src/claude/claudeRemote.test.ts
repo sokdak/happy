@@ -296,4 +296,71 @@ describe('claudeRemote', () => {
         expect(onCompletionEvent).toHaveBeenCalledWith(expect.stringContaining('Budget limit reached by the provider'));
         expect(onReady).toHaveBeenCalledWith('failed');
     });
+
+    it('invokes onRateLimit with rate_limit_event resetsAt and retries in-stream on 429', async () => {
+        const received: unknown[] = [];
+        const resetsAtSec = Math.floor((Date.now() + 90_000) / 1_000);
+        vi.mocked(query).mockImplementation(({ prompt }) => ({
+            async *[Symbol.asyncIterator]() {
+                const input = (prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
+                received.push((await input.next()).value);
+                yield {
+                    type: 'rate_limit_event',
+                    rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', utilization: 1, resetsAt: resetsAtSec },
+                };
+                yield {
+                    type: 'assistant',
+                    isApiErrorMessage: true,
+                    apiErrorStatus: 429,
+                    error: 'rate_limit',
+                    message: { role: 'assistant', content: [{ type: 'text', text: "You've hit your limit" }] },
+                };
+                yield { type: 'result', subtype: 'success', is_error: true, api_error_status: 429, result: "You've hit your limit" };
+
+                // Receives the auto-retried prompt on the same stream.
+                received.push((await input.next()).value);
+                yield { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Done!' }] } };
+                yield { type: 'result', subtype: 'success', is_error: false, result: 'Done!' };
+                expect((await input.next()).done).toBe(true);
+            },
+        } as any));
+
+        const onRateLimit = vi.fn(async (_detection, ctx) => ({
+            kind: 'retry_in_stream' as const,
+            message: ctx.message,
+        }));
+        const onTurnSuccess = vi.fn();
+        const onReady = vi.fn();
+        const nextMessage = vi.fn()
+            .mockResolvedValueOnce({ message: 'Ship the PR', mode })
+            .mockResolvedValue(null);
+
+        await claudeRemote({
+            sessionId: null,
+            path: '/fixture/project',
+            allowedTools: [],
+            hookSettingsPath: '/fixture/settings.json',
+            nextMessage,
+            onReady,
+            onRateLimit,
+            onTurnSuccess,
+            canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
+            isAborted: () => false,
+            onSessionFound: vi.fn(),
+            onMessage: vi.fn(),
+        });
+
+        expect(onRateLimit).toHaveBeenCalledOnce();
+        expect(onRateLimit.mock.calls[0][0]).toMatchObject({
+            statusCode: 429,
+            delaySource: 'provider',
+        });
+        expect(onRateLimit.mock.calls[0][0].retryAt).toBeGreaterThanOrEqual(resetsAtSec * 1_000);
+        expect(received).toEqual([
+            expect.objectContaining({ message: { role: 'user', content: 'Ship the PR' } }),
+            expect.objectContaining({ message: { role: 'user', content: 'Ship the PR' } }),
+        ]);
+        expect(onReady.mock.calls).toEqual([['failed'], []]);
+        expect(onTurnSuccess).toHaveBeenCalledOnce();
+    });
 });

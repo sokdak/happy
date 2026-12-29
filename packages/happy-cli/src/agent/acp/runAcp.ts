@@ -14,6 +14,13 @@ import { AcpSessionManager } from './AcpSessionManager';
 import { createEnvelope, type SessionEnvelope } from '@slopus/happy-wire';
 import { logger } from '@/ui/logger';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { RateLimitRetryController } from '@/utils/RateLimitRetryController';
+import {
+  detectRateLimitFromAssistantText,
+  detectRateLimitFromError,
+  RATE_LIMIT_CONTINUATION_PROMPT,
+  type RateLimitDetection,
+} from '@/utils/rateLimitRetry';
 import { hashObject } from '@/utils/deterministicJson';
 import { Credentials, readSettings } from '@/persistence';
 import { initialMachineMetadata } from '@/daemon/run';
@@ -520,6 +527,7 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
   let nativeSessionId: string | undefined;
   let inputReady = false;
   let userInputHandler: AgentUserInputHandler | undefined;
+  let rateLimitRetry: RateLimitRetryController | undefined;
   let session: ApiSessionClient;
   let permissionHandler: GenericAcpPermissionHandler;
   const { session: initialSession, reconnectionHandle } = setupOfflineReconnection({
@@ -531,6 +539,7 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
     onSessionSwap: (newSession) => {
       session = newSession;
       userInputHandler?.updateSession(newSession);
+      rateLimitRetry?.updateSession(newSession);
       if (opts.nativeSessionIdKey && nativeSessionId) newSession.updateMetadata(current => ({ ...current, [opts.nativeSessionIdKey!]: nativeSessionId }));
       if (inputReady) bindInput(newSession);
       if (permissionHandler) {
@@ -583,6 +592,10 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
     userInputHandler = new AgentUserInputHandler(session, () => sessionManager.getTurnId());
     userInputHandler.reset();
   }
+  rateLimitRetry = new RateLimitRetryController(session, { provider: opts.agentName });
+  if (reconnect) {
+    rateLimitRetry.resetOrphaned();
+  }
   const happyServer = await startHappyServer({
     get sessionId() { return session.sessionId; },
     sendClaudeSessionMessage: message => session.sendClaudeSessionMessage(message),
@@ -625,6 +638,9 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
   let abortController = new AbortController();
   let pendingTurn: PendingTurn | null = null;
   let errorReportedForCurrentTurn = false;
+  let turnHadToolActivity = false;
+  let turnLastTextSegment = '';
+  let foregroundTurnRunning = false;
 
   const clearPendingTurn = (error?: Error) => {
     if (!pendingTurn) {
@@ -921,6 +937,13 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
       }
     }
 
+    if (msg.type === 'model-output' && msg.textDelta && foregroundTurnRunning) {
+      turnLastTextSegment = `${turnLastTextSegment}${msg.textDelta}`.slice(-8_192);
+    } else if (msg.type === 'tool-call' && foregroundTurnRunning) {
+      turnHadToolActivity = true;
+      turnLastTextSegment = '';
+    }
+
     const frontendMessage = formatAcpMessageForFrontend(opts.agentName, msg, verbose);
     if (frontendMessage) {
       logAcp(frontendMessage.kind, frontendMessage.text);
@@ -962,6 +985,7 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
       enqueueTail = enqueueTail.then(async () => {
         const downloaded = await attachments;
         if (shouldExit || (!message.content.text && !downloaded.length)) return;
+        rateLimitRetry?.cancel('user_message');
         messageQueue.push(message.content.text, mode, downloaded);
       }).catch(() => { if (!shouldExit) session.sendSessionEvent({ type: 'message', message: 'The attachment could not be received. Please send the message again.' }); });
     });
@@ -975,6 +999,7 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
   }, 2000);
 
   async function handleAbort() {
+    rateLimitRetry?.cancel('abort');
     permissionHandler.abortAll();
     userInputHandler?.reset();
     try {
@@ -1031,17 +1056,24 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
       }
     }
 
+    type QueuedAcpBatch = NonNullable<Awaited<ReturnType<typeof messageQueue.waitForMessagesAndGetAsString>>>;
+    let pendingBatch: QueuedAcpBatch | null = null;
+
     while (!shouldExit) {
-      const waitSignal = abortController.signal;
-      const batch = await messageQueue.waitForMessagesAndGetAsString(waitSignal);
+      let batch: QueuedAcpBatch | null = pendingBatch;
+      pendingBatch = null;
       if (!batch) {
-        if (shouldExit) {
+        const waitSignal = abortController.signal;
+        batch = await messageQueue.waitForMessagesAndGetAsString(waitSignal);
+        if (!batch) {
+          if (shouldExit) {
+            break;
+          }
+          if (waitSignal.aborted) {
+            continue;
+          }
           break;
         }
-        if (waitSignal.aborted) {
-          continue;
-        }
-        break;
       }
 
       if (!acpSessionId) {
@@ -1049,7 +1081,14 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
       }
 
       logAcp('incoming', `Incoming prompt: ${formatUnknownForConsole(batch.message, ACP_EVENT_PREVIEW_CHARS)}`);
+      rateLimitRetry.clearPublishedState();
       errorReportedForCurrentTurn = false;
+      turnHadToolActivity = false;
+      turnLastTextSegment = '';
+      foregroundTurnRunning = true;
+      let rateLimitDetection: RateLimitDetection | null = null;
+      let turnCancelled = false;
+      let turnFailed = false;
       sendEnvelopes(sessionManager.startTurn());
       const turnEnded = opts.responseCompletesTurn ? Promise.resolve() : waitForTurnEnd();
       void turnEnded.catch(() => {});
@@ -1064,14 +1103,25 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
         const images = batch.attachments?.length ? acpPromptImages(batch.attachments) : [];
         await backend.sendPrompt(acpSessionId, batch.message, images);
         await turnEnded;
-        sendEnvelopes(sessionManager.endTurn('completed'));
-        session.sendSessionEvent({ type: 'ready' });
-        if (verbose) {
-          logAcp('muted', `Outgoing prompt completion from ${opts.agentName}`);
+        rateLimitDetection = detectRateLimitFromAssistantText(turnLastTextSegment);
+        if (rateLimitDetection) {
+          turnFailed = true;
+          sendEnvelopes(sessionManager.endTurn('failed'));
+          logAcp('error', `Prompt rate-limited (429) from ${opts.agentName}: ${rateLimitDetection.message}`);
+        } else {
+          sendEnvelopes(sessionManager.endTurn('completed'));
+          if (verbose) {
+            logAcp('muted', `Outgoing prompt completion from ${opts.agentName}`);
+          }
         }
       } catch (error) {
         const cancelled = error instanceof Error && error.name === 'DeepSeekCancelledError';
+        turnCancelled = cancelled;
+        turnFailed = !cancelled;
         const detail = error instanceof Error ? error.message : String(error);
+        if (!cancelled) {
+          rateLimitDetection = detectRateLimitFromError(error);
+        }
         if (!cancelled && !errorReportedForCurrentTurn) {
           session.sendSessionEvent({
             type: 'message',
@@ -1080,16 +1130,58 @@ export async function runAcp(opts: AcpRunOptions): Promise<void> {
           errorReportedForCurrentTurn = true;
         }
         sendEnvelopes(sessionManager.endTurn(cancelled ? 'cancelled' : 'failed'));
-        session.sendSessionEvent({ type: 'ready' });
         logAcp('error', `Prompt error from ${opts.agentName}: ${detail}`);
         clearPendingTurn(error instanceof Error ? error : new Error(String(error)));
         await turnEnded.catch(() => {});
-        if (!opts.recoverPromptErrors) throw error;
+        if (!rateLimitDetection && !opts.recoverPromptErrors) {
+          session.sendSessionEvent({ type: 'ready' });
+          throw error;
+        }
       } finally {
+        foregroundTurnRunning = false;
         if (opts.responseCompletesTurn) { thinking = false; session.keepAlive(false, 'remote'); userInputHandler?.reset(); }
       }
+
+      if (rateLimitDetection && !turnCancelled && !shouldExit) {
+        const outcome = await rateLimitRetry.waitForRetry(rateLimitDetection, {
+          signal: abortController.signal,
+        });
+        if (shouldExit) break;
+        if (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now') {
+          const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+          const nextMode: AcpSwitchMode = {
+            permissionMode: overrides?.permissionMode ?? batch.mode.permissionMode,
+            model: overrides?.model !== undefined ? overrides.model : batch.mode.model,
+            effort: overrides?.effort !== undefined ? overrides.effort : batch.mode.effort,
+          };
+          pendingBatch = turnHadToolActivity
+            ? { ...batch, message: RATE_LIMIT_CONTINUATION_PROMPT, attachments: undefined, mode: nextMode }
+            : { ...batch, mode: nextMode };
+          session.sendSessionEvent({
+            type: 'message',
+            message: outcome.kind === 'retry_now'
+              ? 'Retrying now after rate limit (429)...'
+              : 'Rate limit (429) wait finished. Resuming automatically...',
+          });
+          continue;
+        }
+        if (outcome.reason === 'max_attempts') {
+          session.sendSessionEvent({
+            type: 'message',
+            message: 'Rate limit (429) automatic retry limit reached. Send a message to try again.',
+          });
+        }
+        session.sendSessionEvent({ type: 'ready' });
+        continue;
+      }
+
+      if (!turnFailed && !turnCancelled) {
+        rateLimitRetry.resetAttempts();
+      }
+      session.sendSessionEvent({ type: 'ready' });
     }
   } finally {
+    rateLimitRetry?.cancel('shutdown');
     clearInterval(keepAliveInterval);
     if (flushInterval) clearInterval(flushInterval);
     terminal?.close();

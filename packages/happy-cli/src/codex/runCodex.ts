@@ -16,6 +16,13 @@ import { initialMachineMetadata } from '@/daemon/run';
 import { configuration } from '@/configuration';
 import packageJson from '../../package.json';
 import { MessageQueue2, type PendingAttachment } from '@/utils/MessageQueue2';
+import { RateLimitRetryController } from '@/utils/RateLimitRetryController';
+import {
+    detectRateLimitFromAssistantText,
+    detectRateLimitFromError,
+    RATE_LIMIT_CONTINUATION_PROMPT,
+    type RateLimitDetection,
+} from '@/utils/rateLimitRetry';
 import { createSessionMetadata } from '@/utils/createSessionMetadata';
 import { startCodexHappyServer } from './startCodexHappyServer';
 import { MessageBuffer } from "@/ui/ink/messageBuffer";
@@ -205,6 +212,7 @@ export async function runCodex(opts: {
     // (assigned later at line ~385 after client setup)
     let permissionHandler: CodexPermissionHandler;
     let userInputHandler: CodexUserInputHandler;
+    let rateLimitRetry: RateLimitRetryController;
     let happyServer: Awaited<ReturnType<typeof startCodexHappyServer>> | undefined;
     let client!: CodexAppServerClient;
     let reasoningProcessor!: ReasoningProcessor;
@@ -222,6 +230,7 @@ export async function runCodex(opts: {
                 permissionHandler.updateSession(newSession);
             }
             userInputHandler?.updateSession(newSession);
+            rateLimitRetry?.updateSession(newSession);
         }
     });
     session = initialSession;
@@ -357,6 +366,7 @@ export async function runCodex(opts: {
             appendSystemPrompt: messageAppendSystemPrompt,
             effort: modeResolution.effort,
         };
+        rateLimitRetry?.cancel('user_message');
         turnSteering.submit({
             message: message.content.text,
             mode: enhancedMode,
@@ -442,6 +452,7 @@ export async function runCodex(opts: {
         }
 
         logger.debug('[Codex] Abort requested - stopping current task');
+        rateLimitRetry?.cancel('abort');
         abortInProgress = (async () => {
             try {
                 happyServer?.cancelQuestions();
@@ -583,6 +594,11 @@ export async function runCodex(opts: {
     permissionHandler.reset('Previous CLI process exited before responding');
     userInputHandler = new CodexUserInputHandler(session, () => currentTurnId);
     userInputHandler.reset();
+    rateLimitRetry = new RateLimitRetryController(session, { provider: 'codex' });
+    rateLimitRetry.resetOrphaned();
+    let currentTurnFailure: unknown = null;
+    let currentTurnHadToolActivity = false;
+    let currentTurnLastAgentText = '';
     client.setUserInputHandler(userInputHandler.handle);
     reasoningProcessor = new ReasoningProcessor((message) => {
         const mapped = mapCodexProcessorMessageToSessionEnvelopes(message, { currentTurnId });
@@ -712,12 +728,19 @@ export async function runCodex(opts: {
 
         // Add messages to the ink UI buffer based on message type
         if (msg.type === 'agent_message') {
+            if (!isSubagentScopedEvent && typeof (msg as any).message === 'string') {
+                currentTurnLastAgentText = (msg as any).message;
+            }
             messageBuffer.addMessage((msg as any).message, 'assistant');
         } else if (msg.type === 'agent_reasoning_delta') {
             // Skip reasoning deltas in the UI to reduce noise
         } else if (msg.type === 'agent_reasoning' && !isSubagentScopedEvent) {
             messageBuffer.addMessage(`[Thinking] ${(msg as any).text.substring(0, 100)}...`, 'system');
         } else if (msg.type === 'exec_command_begin') {
+            if (!isSubagentScopedEvent) {
+                currentTurnHadToolActivity = true;
+                currentTurnLastAgentText = '';
+            }
             messageBuffer.addMessage(`Executing: ${(msg as any).command}`, 'tool');
         } else if (msg.type === 'exec_command_end') {
             const output = (msg as any).output || (msg as any).error || 'Command completed';
@@ -733,6 +756,7 @@ export async function runCodex(opts: {
             // after the queue is actually drained.
             const failure = describeCodexFailure(msg);
             if (failure) {
+                currentTurnFailure = (msg as any).error ?? failure;
                 messageBuffer.addMessage(`Task failed: ${failure}`, 'status');
                 session.sendSessionEvent({ type: 'message', message: `Codex error: ${failure}` });
             } else {
@@ -741,6 +765,7 @@ export async function runCodex(opts: {
         } else if (msg.type === 'turn_aborted') {
             const failure = describeCodexFailure(msg);
             if (failure) {
+                currentTurnFailure = (msg as any).error ?? failure;
                 messageBuffer.addMessage(`Turn aborted: ${failure}`, 'status');
                 session.sendSessionEvent({ type: 'message', message: `Codex error: ${failure}` });
             } else {
@@ -774,6 +799,10 @@ export async function runCodex(opts: {
             reasoningProcessor.complete((msg as any).text);
         }
         if (msg.type === 'patch_apply_begin') {
+            if (!isSubagentScopedEvent) {
+                currentTurnHadToolActivity = true;
+                currentTurnLastAgentText = '';
+            }
             const { changes } = msg as any;
             const changeCount = Object.keys(changes).length;
             const filesMsg = changeCount === 1 ? '1 file' : `${changeCount} files`;
@@ -959,6 +988,14 @@ export async function runCodex(opts: {
                 messageBuffer.addMessage(message.message, 'user');
             }
 
+            rateLimitRetry.clearPublishedState();
+            currentTurnFailure = null;
+            currentTurnHadToolActivity = false;
+            currentTurnLastAgentText = '';
+            let rateLimitDetection: RateLimitDetection | null = null;
+            let turnAborted = false;
+            let turnFailed = false;
+
             try {
                 // Map permission mode to approval policy and sandbox.
                 // With app-server, these are per-turn — no restart needed on mode change.
@@ -1034,11 +1071,23 @@ export async function runCodex(opts: {
                 }
 
                 if (result.aborted) {
+                    turnAborted = true;
                     // Turn was aborted (user abort or permission cancel).
                     // UI handling already done by the event handler (turn_aborted).
                     logger.debug('[Codex] Turn aborted');
                 }
+                if (currentTurnFailure !== null) {
+                    turnFailed = true;
+                    rateLimitDetection = detectRateLimitFromError(currentTurnFailure);
+                } else if (!turnAborted) {
+                    rateLimitDetection = detectRateLimitFromAssistantText(currentTurnLastAgentText);
+                    if (rateLimitDetection) {
+                        turnFailed = true;
+                    }
+                }
             } catch (error) {
+                turnFailed = true;
+                rateLimitDetection = detectRateLimitFromError(error);
                 // Only actual errors reach here (process crash, connection failure, etc.)
                 logger.warn('Error in codex session:', error);
                 messageBuffer.addMessage('Process exited unexpectedly', 'status');
@@ -1052,19 +1101,71 @@ export async function runCodex(opts: {
                 activeTurnPermissionMode = undefined;
                 thinking = false;
                 session.keepAlive(thinking, 'remote');
+                if (!(rateLimitDetection && !turnAborted && !shouldExit)) {
+                    if (!turnFailed && !turnAborted) {
+                        rateLimitRetry.resetAttempts();
+                    }
+                    emitReadyIfIdle({
+                        pending,
+                        queueSize: () => messageQueue.size(),
+                        shouldExit,
+                        sendReady,
+                    });
+                }
+                logActiveHandles('after-turn');
+            }
+
+            if (rateLimitDetection && !turnAborted && !shouldExit) {
+                const outcome = await rateLimitRetry.waitForRetry(rateLimitDetection, {
+                    signal: abortController.signal,
+                });
+                if (shouldExit) break;
+                if (outcome.kind === 'retry_auto' || outcome.kind === 'retry_now') {
+                    const overrides = outcome.kind === 'retry_now' ? outcome.modeOverrides : undefined;
+                    let retryMode: EnhancedMode = message.mode;
+                    if (overrides) {
+                        const resolved = remoteModeState.resolve({
+                            ...(overrides.permissionMode !== undefined ? { permissionMode: overrides.permissionMode as PermissionMode } : {}),
+                            ...(overrides.model !== undefined ? { model: overrides.model } : {}),
+                            ...(overrides.effort !== undefined ? { effort: overrides.effort } : {}),
+                        });
+                        retryMode = {
+                            ...message.mode,
+                            permissionMode: resolved.permissionMode,
+                            model: resolved.model,
+                            effort: resolved.effort,
+                        };
+                    }
+                    pending = currentTurnHadToolActivity
+                        ? { ...message, message: RATE_LIMIT_CONTINUATION_PROMPT, attachments: undefined, mode: retryMode }
+                        : { ...message, mode: retryMode };
+                    session.sendSessionEvent({
+                        type: 'message',
+                        message: outcome.kind === 'retry_now'
+                            ? 'Retrying now after rate limit (429)...'
+                            : 'Rate limit (429) wait finished. Resuming automatically...',
+                    });
+                    continue;
+                }
+                if (outcome.reason === 'max_attempts') {
+                    session.sendSessionEvent({
+                        type: 'message',
+                        message: 'Rate limit (429) automatic retry limit reached. Send a message to try again.',
+                    });
+                }
                 emitReadyIfIdle({
                     pending,
                     queueSize: () => messageQueue.size(),
                     shouldExit,
                     sendReady,
                 });
-                logActiveHandles('after-turn');
             }
         }
 
     } finally {
         // Clean up resources when main loop exits
         logger.debug('[codex]: Final cleanup start');
+        rateLimitRetry?.cancel('shutdown');
         userInputHandler.reset();
         logActiveHandles('cleanup-start');
 

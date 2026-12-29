@@ -26,6 +26,17 @@ function plural({ count, one, few, many }: { count: number; one: string; few: st
  * Must match the exact structure of the English translations
  */
 export const ru: TranslationStructure = {
+    rateLimitRetry: {
+        title: ({ statusCode }: { statusCode: number }) => `Ограничение запросов (${statusCode})`,
+        titleWithAttempt: ({ statusCode, attempt }: { statusCode: number; attempt: number }) => `Ограничение запросов (${statusCode}) · Попытка #${attempt}`,
+        autoRetryInWithTime: ({ countdown, time }: { countdown: string; time: string }) => `Автоповтор через ${countdown} (${time})`,
+        autoRetryIn: ({ countdown }: { countdown: string }) => `Автоповтор через ${countdown}`,
+        autoRetrySoon: 'Автоповтор скоро начнётся…',
+        retryingNow: 'Повторная попытка…',
+        retryNow: 'Повторить сейчас',
+        cancelAutoRetry: 'Отменить автоповтор',
+        actionFailed: 'Не удалось обновить состояние автоповтора.',
+    },
     sessionBrowser: {
         title: 'Браузер сеанса',
         openLink: 'Открыть ссылку',

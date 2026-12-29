@@ -302,6 +302,21 @@ const UsageLimitsSchema = z.object({
     }).passthrough()),
 }).passthrough().optional().catch(undefined);
 
+export const AgentRateLimitRetrySchema = z.object({
+    id: z.string().trim().min(1),
+    statusCode: z.number().int().positive().default(429),
+    status: z.enum(['waiting', 'retrying']),
+    detectedAt: z.number().finite(),
+    retryAt: z.number().finite(),
+    retryAfterMs: z.number().finite().nonnegative(),
+    attempt: z.number().int().positive().default(1),
+    provider: z.string().optional(),
+    message: z.string().optional(),
+    delaySource: z.enum(['provider', 'fallback']).optional(),
+}).passthrough().nullish().catch(undefined);
+
+export type AgentRateLimitRetry = NonNullable<z.infer<typeof AgentRateLimitRetrySchema>>;
+
 /**
  * Agent-to-user communication, kept deliberately separate from permissions.
  * A permission gates an action the agent wants to take; a communication asks
@@ -434,6 +449,7 @@ export const AgentStateSchema = z.object({
     // Ephemeral runtime state. A malformed snapshot must not invalidate
     // permission requests or the rest of the agent state.
     usageLimits: UsageLimitsSchema,
+    rateLimitRetry: AgentRateLimitRetrySchema,
     // Pending agent-to-user communications, keyed by request id.
     communications: z.record(z.string(), AgentCommunicationSchema).nullish(),
     completedCommunications: z.record(z.string(), CompletedAgentCommunicationSchema).nullish(),

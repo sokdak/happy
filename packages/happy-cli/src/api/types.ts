@@ -474,6 +474,29 @@ export type CompletedAgentCommunication = AgentCommunication & {
   answers?: Record<string, AgentQuestionAnswer>
 }
 
+export type AgentRateLimitRetry = {
+  /** Unique id for this scheduled retry window. */
+  id: string
+  /** HTTP status code that triggered throttling (429). */
+  statusCode: number
+  /** 'waiting' while counting down to retryAt; 'retrying' while resuming. */
+  status: 'waiting' | 'retrying'
+  /** Epoch milliseconds when the 429 was detected. */
+  detectedAt: number
+  /** Epoch milliseconds when automatic retry will resume. */
+  retryAt: number
+  /** Initial scheduled wait duration in milliseconds. */
+  retryAfterMs: number
+  /** 1-based consecutive rate-limit retry attempt number. */
+  attempt: number
+  /** Optional agent backend/provider identifier. */
+  provider?: string
+  /** Sanitized provider 429 reason/message for display in the chat banner. */
+  message?: string
+  /** Whether retryAt came from provider throttling metadata or fallback backoff. */
+  delaySource?: 'provider' | 'fallback'
+}
+
 export type AgentState = {
   controlledByUser?: boolean | null | undefined
   /**
@@ -481,6 +504,8 @@ export type AgentState = {
    * Apps must tolerate window ids they don't recognize.
    */
   usageLimits?: UsageLimits
+  /** Active HTTP 429 throttling auto-retry state for the current session. */
+  rateLimitRetry?: AgentRateLimitRetry | null
   requests?: {
     [id: string]: {
       tool: string,

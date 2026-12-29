@@ -17,6 +17,15 @@ import type { UsageLimitWindow } from "@/api/types";
 import { describeClaudeResultFailure } from "./utils/resultFailure";
 import { pluginsFromArgs } from './utils/pluginsFromArgs';
 import { claudeProviderAuthMessage } from './utils/providerAuth';
+import {
+    detectRateLimitFromError,
+    type RateLimitDetection,
+} from '@/utils/rateLimitRetry';
+
+export type ClaudeRateLimitRetryAction =
+    | { kind: 'retry_in_stream'; message: MessageParam['content'] }
+    | { kind: 'restart_with_pending' }
+    | { kind: 'cancelled' };
 
 export async function claudeRemote(opts: {
 
@@ -50,7 +59,14 @@ export async function claudeRemote(opts: {
     onSessionReset?: () => void,
     onSDKMetadata?: (metadata: { tools?: string[]; slashCommands?: string[]; mcpServers?: { name: string; status: string }[]; skills?: string[] }) => void,
     /** Per-turn plan rate-limit delta; the launcher merges it into agent state. */
-    onUsageLimits?: (patch: UsageLimitsPatch) => void
+    onUsageLimits?: (patch: UsageLimitsPatch) => void,
+    /** Called when a turn fails with HTTP 429 / rate_limit so the launcher can schedule auto-retry. */
+    onRateLimit?: (
+        detection: RateLimitDetection,
+        context: { message: MessageParam['content']; mode: EnhancedMode; hadToolActivity: boolean },
+    ) => Promise<ClaudeRateLimitRetryAction>,
+    /** Called when a turn completes without error. */
+    onTurnSuccess?: () => void,
 }) {
 
     // Check if session is valid
@@ -146,8 +162,12 @@ export async function claudeRemote(opts: {
         settingsPath: opts.hookSettingsPath,
     }
 
-    // Per-turn only: do not retain stale auth state after a user retries.
+    // Per-turn only: do not retain stale auth or rate-limit state after a user retries.
     let providerAuthFailed = false;
+    let currentTurnMessage: MessageParam['content'] = initial.message;
+    let currentTurnHadToolUse = false;
+    let currentTurnRejectedResetsAtMs: number | null = null;
+    let currentTurnAssistantRateLimit: RateLimitDetection | null = null;
 
     // Track thinking state
     let thinking = false;
@@ -322,6 +342,39 @@ export async function claudeRemote(opts: {
                 }
             }
 
+            // Track tool activity and synthetic 429 API error messages for rate-limit retry.
+            if (message.type === 'assistant') {
+                const assistantMsg = message as SDKMessage & {
+                    isApiErrorMessage?: boolean;
+                    apiErrorStatus?: number;
+                    error?: string;
+                    message?: { content?: unknown };
+                };
+                const content = assistantMsg.message?.content;
+                if (Array.isArray(content)) {
+                    if (content.some((block) => block && typeof block === 'object' && (block as { type?: unknown }).type === 'tool_use')) {
+                        currentTurnHadToolUse = true;
+                    }
+                }
+                if (
+                    assistantMsg.isApiErrorMessage === true
+                    && (assistantMsg.apiErrorStatus === 429 || assistantMsg.error === 'rate_limit')
+                ) {
+                    const textBlocks = Array.isArray(content)
+                        ? content
+                            .filter((block): block is { type: 'text'; text: string } =>
+                                Boolean(block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string'))
+                            .map((block) => block.text)
+                            .join(' ')
+                        : '';
+                    currentTurnAssistantRateLimit = detectRateLimitFromError(textBlocks || assistantMsg, {
+                        statusCode: 429,
+                        errorCode: assistantMsg.error,
+                        resetsAtMs: currentTurnRejectedResetsAtMs,
+                    });
+                }
+            }
+
             // Buffer plan rate-limit events; flushed on the next result
             if (message.type === 'rate_limit_event') {
                 const info = (message as { rate_limit_info?: RateLimitEventInfo }).rate_limit_info;
@@ -331,6 +384,12 @@ export async function claudeRemote(opts: {
                         pendingUsageWindows.set(normalized.window.id, normalized.window);
                     } else if (normalized.unbound) {
                         pendingUnbound = normalized.unbound;
+                    }
+                    if (info.status === 'rejected') {
+                        const resetsAt = normalized.window?.resetsAt ?? normalized.unbound?.resetsAt ?? null;
+                        if (typeof resetsAt === 'number' && Number.isFinite(resetsAt) && resetsAt > 0) {
+                            currentTurnRejectedResetsAtMs = resetsAt;
+                        }
                     }
                 }
             }
@@ -354,22 +413,75 @@ export async function claudeRemote(opts: {
                     opts.onCompletionEvent?.(failure);
                 }
 
+                const resultRecord = message as SDKResultMessage & {
+                    is_error?: boolean;
+                    api_error_status?: number | null;
+                };
+                let rateLimitDetection: RateLimitDetection | null = null;
+                if (!providerAuthFailed) {
+                    if (currentTurnAssistantRateLimit) {
+                        rateLimitDetection =
+                            currentTurnAssistantRateLimit.delaySource === 'fallback' && currentTurnRejectedResetsAtMs
+                                ? detectRateLimitFromError(currentTurnAssistantRateLimit.message, {
+                                    statusCode: 429,
+                                    resetsAtMs: currentTurnRejectedResetsAtMs,
+                                })
+                                : currentTurnAssistantRateLimit;
+                    } else if (resultRecord.is_error || failure) {
+                        rateLimitDetection = detectRateLimitFromError(
+                            failure ?? resultRecord,
+                            {
+                                statusCode: typeof resultRecord.api_error_status === 'number' ? resultRecord.api_error_status : null,
+                                resetsAtMs: currentTurnRejectedResetsAtMs,
+                            },
+                        );
+                    }
+                }
+                const turnHadToolActivity = currentTurnHadToolUse;
+                currentTurnHadToolUse = false;
+                currentTurnRejectedResetsAtMs = null;
+                currentTurnAssistantRateLimit = null;
+
                 // Send completion messages
                 if (isCompactCommand) {
                     logger.debug('[claudeRemote] Compaction completed');
-                    if (!failure && !providerAuthFailed && opts.onCompletionEvent) {
+                    if (!failure && !providerAuthFailed && !rateLimitDetection && opts.onCompletionEvent) {
                         opts.onCompletionEvent('Compaction completed');
                     }
                     isCompactCommand = false;
                 }
 
                 // Send ready event
-                if (failure || providerAuthFailed) {
+                if (failure || providerAuthFailed || rateLimitDetection) {
                     await opts.onReady('failed');
                 } else {
+                    opts.onTurnSuccess?.();
                     await opts.onReady();
                 }
                 providerAuthFailed = false;
+
+                if (rateLimitDetection && opts.onRateLimit) {
+                    const retryAction = await opts.onRateLimit(rateLimitDetection, {
+                        message: currentTurnMessage,
+                        mode,
+                        hadToolActivity: turnHadToolActivity,
+                    });
+                    if (retryAction.kind === 'retry_in_stream') {
+                        currentTurnMessage = retryAction.message;
+                        currentTurnHadToolUse = false;
+                        updateThinking(true);
+                        messages.push({
+                            type: 'user',
+                            parent_tool_use_id: null,
+                            message: { role: 'user', content: retryAction.message },
+                        });
+                        continue;
+                    }
+                    if (retryAction.kind === 'restart_with_pending') {
+                        messages.end();
+                        break;
+                    }
+                }
 
                 // Wait for next user message without blocking the message loop.
                 // Background task messages (task_started, task_progress, task_notification)
@@ -379,6 +491,8 @@ export async function claudeRemote(opts: {
                         messages.end();
                     } else {
                         mode = next.mode;
+                        currentTurnMessage = next.message;
+                        currentTurnHadToolUse = false;
                         messages.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: next.message } });
                     }
                 }).catch((error) => {
