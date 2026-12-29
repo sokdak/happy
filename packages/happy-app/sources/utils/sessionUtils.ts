@@ -135,25 +135,24 @@ export function getResumeCommandBlock(session: Session): ResumeCommandBlock | nu
  */
 export function formatPathRelativeToHome(path: string, homeDir?: string): string {
     if (!homeDir) return path;
-    
-    // Normalize paths to handle trailing slashes
-    const normalizedHome = homeDir.endsWith('/') ? homeDir.slice(0, -1) : homeDir;
-    const normalizedPath = path;
-    
-    // Check if path starts with home directory
-    if (normalizedPath.startsWith(normalizedHome)) {
-        // Replace home directory with ~
-        const relativePath = normalizedPath.slice(normalizedHome.length);
-        // Add ~ and ensure there's a / after it if needed
-        if (relativePath.startsWith('/')) {
-            return '~' + relativePath;
-        } else if (relativePath === '') {
-            return '~';
-        } else {
-            return '~/' + relativePath;
-        }
+
+    const normalizedHome = homeDir.replace(/[\\/]+$/, '');
+    if (!normalizedHome) return path;
+
+    const isWindows = /^[A-Za-z]:[\\/]/.test(normalizedHome) || normalizedHome.includes('\\');
+    const comparableHome = isWindows ? normalizedHome.replace(/\\/g, '/').toLowerCase() : normalizedHome;
+    const comparablePath = isWindows ? path.replace(/\\/g, '/').toLowerCase() : path;
+
+    if (comparablePath === comparableHome) {
+        return '~';
     }
-    
+
+    if (comparablePath.startsWith(`${comparableHome}/`)) {
+        const relativePath = path.slice(normalizedHome.length + 1);
+        const normalizedRelative = isWindows ? relativePath.replace(/\\/g, '/') : relativePath;
+        return normalizedRelative ? `~/${normalizedRelative}` : '~';
+    }
+
     return path;
 }
 
