@@ -125,6 +125,7 @@ export type ResumeSessionOptions = { model?: string; permissionMode?: string; fa
 type MachineRpcHandlers = {
     sessionBrowser?: (request: unknown) => Promise<unknown>;
     filePreview?: (request: unknown) => Promise<unknown>;
+    localProbe?: (request: unknown) => unknown;
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
     resumeSession?: (sessionId: string, options?: ResumeSessionOptions) => Promise<SpawnSessionResult>;
     stopSession: (sessionId: string) => boolean;
@@ -161,6 +162,7 @@ export class ApiMachineClient {
     private shutdownRequested = false;
     private supportsSessionBrowser = false;
     private supportsFilePreview = false;
+    private supportsLocalProbe = false;
 
     constructor(
         private token: string,
@@ -182,6 +184,7 @@ export class ApiMachineClient {
     setRPCHandlers({
         sessionBrowser,
         filePreview,
+        localProbe,
         spawnSession,
         resumeSession,
         stopSession,
@@ -195,6 +198,10 @@ export class ApiMachineClient {
         if (filePreview) {
             this.rpcHandlerManager.registerHandler('session-file-preview', filePreview);
             this.supportsFilePreview = true;
+        }
+        if (localProbe) {
+            this.rpcHandlerManager.registerHandler('local-probe', localProbe);
+            this.supportsLocalProbe = true;
         }
 
         // Register spawn session handler
@@ -535,6 +542,7 @@ export class ApiMachineClient {
                 status: 'running',
                 sessionBrowserVersion: this.supportsSessionBrowser ? 1 : undefined,
                 filePreviewVersion: this.supportsFilePreview ? 1 : undefined,
+                localProbeVersion: this.supportsLocalProbe ? 1 : undefined,
                 pid: process.pid,
                 httpPort: this.machine.daemonState?.httpPort,
                 startedAt: Date.now()

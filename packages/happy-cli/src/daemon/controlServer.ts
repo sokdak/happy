@@ -11,6 +11,7 @@ import { Metadata } from '@/api/types';
 import { decodeBase64 } from '@/api/encryption';
 import { TrackedSession, SessionEncryptionData } from './types';
 import { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
+import type { LocalProbeNonces } from './localProbe';
 
 export function startDaemonControlServer({
   getChildren,
@@ -19,6 +20,7 @@ export function startDaemonControlServer({
   requestShutdown,
   onHappySessionWebhook,
   getConnectionStatus,
+  localProbeNonces,
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
@@ -26,6 +28,7 @@ export function startDaemonControlServer({
   requestShutdown: () => void;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata, encryption?: SessionEncryptionData) => void;
   getConnectionStatus?: () => { machineId: string; cliVersion: string; serverUrl: string; connected: boolean };
+  localProbeNonces?: LocalProbeNonces;
 }): Promise<{ port: number; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
     const app = fastify({
@@ -38,6 +41,41 @@ export function startDaemonControlServer({
     const typed = app.withTypeProvider<ZodTypeProvider>();
 
     typed.post('/status', async () => getConnectionStatus?.() ?? { machineId: null, connected: false });
+
+    // Same-machine probe for the web app (see ./localProbe.ts). This is the
+    // ONLY route that answers cross-origin requests: every other endpoint can
+    // spawn or stop sessions and must stay unreachable from web pages.
+    if (localProbeNonces) {
+      const allowOrigin = (origin: string | undefined) => origin || '*';
+
+      app.options('/local-probe', async (request, reply) => {
+        reply
+          .header('Access-Control-Allow-Origin', allowOrigin(request.headers.origin))
+          .header('Access-Control-Allow-Methods', 'GET')
+          // Chrome Private/Local Network Access preflight.
+          .header('Access-Control-Allow-Private-Network', 'true')
+          .header('Access-Control-Max-Age', '600')
+          .header('Vary', 'Origin, Access-Control-Request-Private-Network')
+          .code(204)
+          .send();
+      });
+
+      app.get('/local-probe', async (request, reply) => {
+        const nonce = (request.query as { nonce?: unknown } | undefined)?.nonce;
+        reply.header('Cache-Control', 'no-store');
+        if (!localProbeNonces.consume(nonce)) {
+          // No CORS headers on a miss: a page that does not hold a nonce
+          // cannot tell this server apart from a closed port.
+          reply.code(404).send();
+          return;
+        }
+        reply
+          .header('Access-Control-Allow-Origin', allowOrigin(request.headers.origin))
+          .header('Vary', 'Origin')
+          .code(204)
+          .send();
+      });
+    }
 
     // Session reports itself after creation
     typed.post('/session-started', {

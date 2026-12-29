@@ -23,6 +23,7 @@ import type { PersistedSession } from '@/persistence';
 
 import { cleanupDaemonState, isDaemonRunningCurrentlyInstalledHappyVersion, stopDaemon } from './controlClient';
 import { startDaemonControlServer } from './controlServer';
+import { LocalProbeNonces, handleLocalProbeRequest } from './localProbe';
 import { statSync } from 'fs';
 import { join } from 'path';
 import { projectPath } from '@/projectPath';
@@ -989,6 +990,7 @@ export async function startDaemon(): Promise<void> {
     };
 
     let connectionReady = () => false;
+    const localProbeNonces = new LocalProbeNonces();
     // Start control server
     const { port: controlPort, stop: stopControlServer } = await startDaemonControlServer({
       getChildren: getCurrentChildren,
@@ -1002,6 +1004,7 @@ export async function startDaemon(): Promise<void> {
         serverUrl: new URL(configuration.serverUrl).toString().replace(/\/+$/, ''),
         connected: connectionReady(),
       }),
+      localProbeNonces,
     });
 
     // Write initial daemon state (no lock needed for state file)
@@ -1068,6 +1071,7 @@ export async function startDaemon(): Promise<void> {
         }
         return handleWorkspaceFilePreview(directory, request);
       },
+      localProbe: raw => handleLocalProbeRequest(localProbeNonces, raw),
       spawnSession,
       resumeSession,
       stopSession,

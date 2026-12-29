@@ -171,6 +171,7 @@ export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
 export const DaemonStateSchema = z.object({
   filePreviewVersion: z.literal(1).optional(),
   sessionBrowserVersion: z.number().optional(),
+  localProbeVersion: z.literal(1).optional(),
   status: z.union([
     z.enum(['running', 'shutting-down']),
     z.string() // Forward compatibility

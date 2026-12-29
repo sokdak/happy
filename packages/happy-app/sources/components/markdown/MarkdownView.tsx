@@ -23,6 +23,7 @@ import { MermaidRenderer } from './MermaidRenderer';
 import { t } from '@/text';
 import { isFileMarkdownLink, isLoopbackMarkdownLink, isHttpMarkdownLink, parseFileMarkdownLink } from './linkUtils';
 import { createSessionBrowserRoute } from '@/utils/sessionBrowserLinks';
+import { getLocalMachineProbeKey, isKnownLocalMachine, probeLocalMachine } from '@/utils/localMachine';
 import { openExternalUrl } from '@/utils/openExternalUrl';
 import { buildSessionFileRoute } from '@/utils/sessionFileLinks';
 
@@ -54,11 +55,30 @@ export const MarkdownView = React.memo((props: {
     const router = useRouter();
     const canOpenFileLinks = Boolean(props.sessionId);
     const sessionRoot = storage(state => props.sessionId ? state.sessions[props.sessionId]?.metadata?.path ?? null : null);
+    const localProbeKey = storage(state => {
+        if (Platform.OS !== 'web' || !props.sessionId) return null;
+        const machineId = state.sessions[props.sessionId]?.metadata?.machineId;
+        return getLocalMachineProbeKey(machineId ? state.machines[machineId] : undefined);
+    });
+
+    React.useEffect(() => {
+        if (!localProbeKey || !props.sessionId) return;
+        const state = storage.getState();
+        const machineId = state.sessions[props.sessionId]?.metadata?.machineId;
+        void probeLocalMachine(machineId ? state.machines[machineId] : undefined);
+    }, [localProbeKey, props.sessionId]);
 
     const handleLinkPress = React.useCallback((url: string) => {
         if (isHttpMarkdownLink(url)) {
             const sessionId = props.sessionId;
             if (Platform.OS !== 'web' || !sessionId) {
+                void openExternalUrl(url);
+                return;
+            }
+            const state = storage.getState();
+            const machineId = state.sessions[sessionId]?.metadata?.machineId;
+            const machine = machineId ? state.machines[machineId] : undefined;
+            if (isKnownLocalMachine(machine)) {
                 void openExternalUrl(url);
                 return;
             }
