@@ -206,6 +206,36 @@ describe('where a Happy Agent session may be started', () => {
         });
         expect(places).toEqual([]);
     });
+
+    it('shows only directories by collapsing git worktree sessions to their repository root and deduplicating', () => {
+        const places = collectSessionPlaces({
+            machineIds: [CLI],
+            homeDir: 'C:\\Users\\Administrator',
+            selectedPath: '~/desktop/dev/codex-oauth-pool/.dev/worktree/calm-bridge',
+            sessions: [
+                session({
+                    machineId: CLI,
+                    path: 'C:\\Users\\Administrator\\desktop\\dev\\codex-oauth-pool\\.dev\\worktree\\clever-canyon',
+                }),
+                session({
+                    machineId: CLI,
+                    path: 'C:/Users/Administrator/Desktop/dev/codex-oauth-pool',
+                }),
+                session({
+                    machineId: CLI,
+                    path: '/home/steve/projects/happy/.dev/worktree/quiet-ocean',
+                }),
+                session({
+                    machineId: CLI,
+                    path: 'C:\\Users\\Administrator\\desktop\\dev\\codex-oauth-pool\\.claude\\worktrees\\fix-499',
+                }),
+            ],
+        });
+        expect(places.map((p) => p.path)).toEqual([
+            '~/desktop/dev/codex-oauth-pool',
+            '/home/steve/projects/happy',
+        ]);
+    });
 });
 
 describe('which workspaces a project offers', () => {

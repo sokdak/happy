@@ -58,9 +58,10 @@ export function resolveAbsolutePath(path: string, homeDir?: string): string {
             : homeDir;
     }
     
-    // Handle ~/ and ~/path (home directory with subdirectory)
-    if (path.startsWith('~/')) {
-        const relativePart = path.slice(2); // Remove '~/'
+    // Handle ~/ and ~\ (home directory with subdirectory)
+    if (path.startsWith('~/') || path.startsWith('~\\')) {
+        // Strip leading extra slashes (e.g. legacy `~/\desktop\dev` drafts on Windows)
+        const relativePart = path.slice(2).replace(/^[\\/]+/, '');
         // Detect path separator based on homeDir - prefer the last separator found
         const hasBackslash = homeDir.lastIndexOf('\\') > homeDir.lastIndexOf('/');
         const separator = hasBackslash ? '\\' : '/';

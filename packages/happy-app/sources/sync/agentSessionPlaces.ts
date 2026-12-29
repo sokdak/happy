@@ -1,4 +1,10 @@
 import type { Machine, Session } from './storageTypes';
+import { resolveAbsolutePath } from '@/utils/pathUtils';
+import {
+    getDirectoryRootFromWorktree,
+    isAnyWorktreePath,
+    normalizePathComparisonKey,
+} from '@/utils/worktreePaths';
 
 /**
  * Somewhere a new session can be started: a directory, or a project, and whatever is known about it.
@@ -78,6 +84,8 @@ export function collectSessionPlaces(options: {
     sessions: readonly Session[];
     /** Kept first so the picker always offers what is currently selected. */
     selectedPath?: string | null;
+    /** Optional home directory so `~/...` selections deduplicate against absolute session paths. */
+    homeDir?: string;
 }): SessionPlace[] {
     const machineIds = new Set(options.machineIds.filter((id) => id.length > 0));
     const byPath = new Map<string, SessionPlace>();
@@ -86,15 +94,20 @@ export function collectSessionPlaces(options: {
     const projectsWithPath = new Set<string>();
 
     const remember = (place: SessionPlace & { path: string }, named: boolean): void => {
-        const existing = byPath.get(place.path);
+        const key = normalizePathComparisonKey(resolveAbsolutePath(place.path, options.homeDir));
+        const existing = byPath.get(key);
         // A named place replaces a bare path; a bare path never replaces a named one.
         if (existing !== undefined && (!named || existing.projectId !== undefined)) return;
-        byPath.set(place.path, place);
+        byPath.set(key, place);
     };
 
     const selected = options.selectedPath?.trim();
     if (selected !== undefined && selected.length > 0) {
-        remember({ key: selected, name: selected, path: selected }, false);
+        // Directory pickers only show directories, never individual git worktrees.
+        const selectedDirectory = isAnyWorktreePath(selected)
+            ? getDirectoryRootFromWorktree(selected)
+            : selected;
+        remember({ key: selectedDirectory, name: selectedDirectory, path: selectedDirectory }, false);
     }
 
     for (const session of options.sessions) {
@@ -116,15 +129,18 @@ export function collectSessionPlaces(options: {
             }
             continue;
         }
+        // A session running inside a git worktree (e.g. `<repo>/.dev/worktree/<name>`) contributes
+        // its repository directory rather than putting the worktree into the directory picker.
+        const directoryPath = isAnyWorktreePath(path) ? getDirectoryRootFromWorktree(path) : path;
         if (project !== undefined && project.id.length > 0) {
             projectsWithPath.add(project.id);
             remember(
-                { key: path, name: project.name, path, projectId: project.id },
+                { key: directoryPath, name: project.name, path: directoryPath, projectId: project.id },
                 true,
             );
             continue;
         }
-        remember({ key: path, name: path, path }, false);
+        remember({ key: directoryPath, name: directoryPath, path: directoryPath }, false);
     }
 
     const places = [...byPath.values()];

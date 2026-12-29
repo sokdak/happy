@@ -39,7 +39,13 @@ import type { NewSessionAgentType } from '@/sync/persistence';
 import { sync } from '@/sync/sync';
 import { isMachineOnline } from '@/utils/machineUtils';
 import { machineSpawnNewSession, machineStopSession, sessionArchive, sessionKill, sessionSetAgentModes } from '@/sync/ops';
-import { createWorktree } from '@/utils/worktree';
+import {
+    createWorktree,
+    formatWorktreeRelativePath,
+    getDirectoryRootFromWorktree,
+    isAnyWorktreePath,
+    normalizePathComparisonKey,
+} from '@/utils/worktree';
 import { resolveAbsolutePath } from '@/utils/pathUtils';
 import { formatPathRelativeToHome, formatLastSeen } from '@/utils/sessionUtils';
 import { useNavigateToSession } from '@/hooks/useNavigateToSession';
@@ -329,7 +335,10 @@ function PickerContent({
     const filtered = React.useMemo(() => {
         if (!shouldShowSearch || !search) return items;
         const q = search.toLowerCase();
-        return items.filter(item => item.label.toLowerCase().includes(q));
+        return items.filter(item =>
+            item.label.toLowerCase().includes(q)
+            || (item.subtitle ? item.subtitle.toLowerCase().includes(q) : false)
+        );
     }, [shouldShowSearch, search, items]);
 
     const renderOption = (item: PickerItem) => {
@@ -567,10 +576,12 @@ function PathPickerContent({
         if (!normalizedValue) {
             return null;
         }
+        const valueKey = normalizePathComparisonKey(normalizedValue);
 
-        const match = items.find((item) =>
-            normalizePathForComparison(item.key, homeDir) === normalizedValue,
-        );
+        const match = items.find((item) => {
+            const itemPath = normalizePathForComparison(item.key, homeDir);
+            return itemPath !== null && normalizePathComparisonKey(itemPath) === valueKey;
+        });
 
         return match?.key ?? null;
     }, [currentValue, homeDir, items]);
@@ -582,7 +593,7 @@ function PathPickerContent({
             onSelectProject(item.projectId);
             return;
         }
-        const nextValue = item.label;
+        const nextValue = item.subtitle ?? item.label;
         const nextSelection = { start: nextValue.length, end: nextValue.length };
 
         onChangeValue(nextValue);
@@ -946,9 +957,10 @@ function NewSessionScreen() {
         () => collectSessionPlaces({
             machineIds: placeMachineIds,
             selectedPath,
+            homeDir: selectedHomeDir,
             sessions: sessionList,
         }),
-        [placeMachineIds, selectedPath, sessionList],
+        [placeMachineIds, selectedHomeDir, selectedPath, sessionList],
     );
     const selectedProjectId = React.useMemo(
         () => draftProjectId
@@ -1011,8 +1023,36 @@ function NewSessionScreen() {
     }, [draftProjectId, pathItems, selectedChoice, selectedPath, setSelectedPath]);
 
     const resolvedSelectedPath = React.useMemo(() => {
-        return normalizePathForComparison(selectedPath, selectedHomeDir);
+        const normalized = normalizePathForComparison(selectedPath, selectedHomeDir);
+        if (!normalized) return null;
+        return isAnyWorktreePath(normalized) ? getDirectoryRootFromWorktree(normalized) : normalized;
     }, [selectedHomeDir, selectedPath]);
+
+    // If a persisted draft still stores a worktree path in `selectedPath`, split it into
+    // its parent directory and worktree selection so the directory picker stays directory-only
+    // while keeping the existing worktree selected.
+    React.useEffect(() => {
+        const trimmed = trimPathInput(selectedPath);
+        if (!trimmed || !isAnyWorktreePath(trimmed)) {
+            return;
+        }
+        const repoDir = getDirectoryRootFromWorktree(trimmed);
+        const absoluteWorktree = normalizePathForComparison(trimmed, selectedHomeDir);
+        setSelectedPath(repoDir);
+        if (absoluteWorktree) {
+            setWorktreeKey(absoluteWorktree);
+        }
+    }, [selectedHomeDir, selectedPath, setSelectedPath]);
+
+    const matchesKnownDirectory = React.useMemo(() => {
+        if (!resolvedSelectedPath) return false;
+        const targetKey = normalizePathComparisonKey(resolvedSelectedPath);
+        return pathItems.some((item) => {
+            if (item.projectId) return false;
+            const itemPath = normalizePathForComparison(item.key, selectedHomeDir);
+            return itemPath !== null && normalizePathComparisonKey(itemPath) === targetKey;
+        });
+    }, [pathItems, resolvedSelectedPath, selectedHomeDir]);
 
     const [debouncedResolvedSelectedPath, setDebouncedResolvedSelectedPath] = React.useState<string | null>(resolvedSelectedPath);
 
@@ -1022,12 +1062,19 @@ function NewSessionScreen() {
             return;
         }
 
+        // Selecting a directory from the list updates worktree discovery immediately;
+        // free-text typing stays debounced to avoid firing git RPCs on every keystroke.
+        if (matchesKnownDirectory) {
+            setDebouncedResolvedSelectedPath(resolvedSelectedPath);
+            return;
+        }
+
         const timeout = setTimeout(() => {
             setDebouncedResolvedSelectedPath(resolvedSelectedPath);
         }, WORKTREE_PATH_DEBOUNCE_MS);
 
         return () => clearTimeout(timeout);
-    }, [resolvedSelectedPath]);
+    }, [matchesKnownDirectory, resolvedSelectedPath]);
 
     // Existing Happy Agent workspaces are named places in the same project. Happy Agent creates
     // new ones through its own catalog; Git worktree RPCs remain for ordinary code-agent projects.
@@ -1046,7 +1093,7 @@ function NewSessionScreen() {
     const worktreeMachineId = worktreeMachine?.id ?? null;
     const worktreeMachineOnline = worktreeMachine !== null && isMachineOnline(worktreeMachine);
 
-    const { worktrees, refresh: refreshWorktrees } = useWorktrees(
+    const { worktrees, isLoading: isLoadingWorktrees, refresh: refreshWorktrees } = useWorktrees(
         worktreeMachineId,
         debouncedResolvedSelectedPath,
         !picksWorkspaces && supportsWorktree && worktreeMachineOnline,
@@ -1056,13 +1103,17 @@ function NewSessionScreen() {
         ? (debouncedResolvedSelectedPath ? agentWorkspaces.map((workspace) => ({
             key: workspace.key,
             label: workspace.name,
-            subtitle: workspace.path,
+            subtitle: formatWorktreeRelativePath(workspace.path, debouncedResolvedSelectedPath)
+                ?? formatPathRelativeToHome(workspace.path, selectedHomeDir),
+            section: 'Existing workspaces',
         })) : [])
         : worktrees.map((worktree) => ({
             key: worktree.path,
             label: worktree.branch,
-            subtitle: worktree.path,
-        })), [agentWorkspaces, debouncedResolvedSelectedPath, picksWorkspaces, worktrees]);
+            subtitle: formatWorktreeRelativePath(worktree.path, debouncedResolvedSelectedPath)
+                ?? formatPathRelativeToHome(worktree.path, selectedHomeDir),
+            section: 'Existing worktrees',
+        })), [agentWorkspaces, debouncedResolvedSelectedPath, picksWorkspaces, selectedHomeDir, worktrees]);
 
     React.useEffect(() => {
         if (!canPickWorktree) {
@@ -1072,11 +1123,20 @@ function NewSessionScreen() {
         if (worktreeKey === '__none__' || worktreeKey === '__new__') {
             return;
         }
-
-        if (!worktreeItems.some((item) => item.key === worktreeKey)) {
-            setWorktreeKey('__none__');
+        if (!picksWorkspaces && isLoadingWorktrees) {
+            return;
         }
-    }, [canPickWorktree, worktreeItems, worktreeKey]);
+
+        const keyNorm = normalizePathComparisonKey(worktreeKey);
+        const matched = worktreeItems.find((item) =>
+            item.key === worktreeKey || normalizePathComparisonKey(item.key) === keyNorm,
+        );
+        if (!matched) {
+            setWorktreeKey('__none__');
+        } else if (matched.key !== worktreeKey) {
+            setWorktreeKey(matched.key);
+        }
+    }, [canPickWorktree, isLoadingWorktrees, picksWorkspaces, worktreeItems, worktreeKey]);
 
     const worktreeFixedItems = React.useMemo<PickerItem[]>(() => [
         ...(canCreateWorktree

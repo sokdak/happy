@@ -39,6 +39,12 @@ import { isMachineOnline } from '@/utils/machineUtils';
 import { resolveAbsolutePath } from '@/utils/pathUtils';
 import { useWorktrees } from '@/hooks/useWorktrees';
 import {
+    formatWorktreeRelativePath,
+    getDirectoryRootFromWorktree,
+    isAnyWorktreePath,
+    normalizePathComparisonKey,
+} from '@/utils/worktreePaths';
+import {
     collectSessionPlaces,
     collectSessionWorkspaces,
     projectPlaceKey,
@@ -783,9 +789,10 @@ export const HomeDock = React.memo(({
         () => collectSessionPlaces({
             machineIds: placeMachineIds,
             selectedPath: selectedPath ?? '~',
+            homeDir: selectedHomeDir,
             sessions: sessionList,
         }),
-        [placeMachineIds, selectedPath, sessionList],
+        [placeMachineIds, selectedHomeDir, selectedPath, sessionList],
     );
     // Happy Agent's half of this computer, and only this computer's: a session asked for here is
     // never handed to a daemon somewhere else because that one happened to be reachable.
@@ -861,10 +868,24 @@ export const HomeDock = React.memo(({
         }),
         [placeMachineIds, selectedProjectId, sessionList],
     );
-    const resolvedWorktreePath = React.useMemo(
-        () => resolveAbsolutePath(selectedPath ?? '~', selectedHomeDir),
-        [selectedHomeDir, selectedPath],
-    );
+    // If a persisted draft still stores a worktree path as `selectedPath`, split it
+    // into its parent directory + worktree selection so the directory picker stays directory-only.
+    React.useEffect(() => {
+        const trimmed = selectedPath?.trim();
+        if (!trimmed || !isAnyWorktreePath(trimmed)) {
+            return;
+        }
+        const repoDir = getDirectoryRootFromWorktree(trimmed);
+        const absoluteWorktree = resolveAbsolutePath(trimmed, selectedHomeDir);
+        setPath(repoDir);
+        setSessionType('worktree');
+        setWorktreeKey(absoluteWorktree);
+    }, [selectedHomeDir, selectedPath, setPath, setSessionType, setWorktreeKey]);
+
+    const resolvedWorktreePath = React.useMemo(() => {
+        const absolute = resolveAbsolutePath(selectedPath ?? '~', selectedHomeDir);
+        return isAnyWorktreePath(absolute) ? getDirectoryRootFromWorktree(absolute) : absolute;
+    }, [selectedHomeDir, selectedPath]);
     const happyMachine = selectedChoice?.happyMachine ?? null;
     const happyMachineId = happyMachine?.id ?? null;
     const happyMachineOnline = happyMachine !== null && isMachineOnline(happyMachine);
@@ -880,13 +901,15 @@ export const HomeDock = React.memo(({
         ? agentWorkspaces.map((workspace) => ({
             key: workspace.key,
             name: workspace.name,
-            description: workspace.path,
+            description: formatWorktreeRelativePath(workspace.path, resolvedWorktreePath)
+                ?? formatPathRelativeToHome(workspace.path, selectedHomeDir),
         }))
         : worktrees.map((worktree) => ({
             key: worktree.path,
             name: worktree.branch,
-            description: worktree.path,
-        })), [agentWorkspaces, picksWorkspaces, worktrees]);
+            description: formatWorktreeRelativePath(worktree.path, resolvedWorktreePath)
+                ?? formatPathRelativeToHome(worktree.path, selectedHomeDir),
+        })), [agentWorkspaces, picksWorkspaces, resolvedWorktreePath, selectedHomeDir, worktrees]);
     const createsNativeHappyAgentWorkspace = agentType === 'rig'
         && picksWorkspaces
         && rigCreation !== null;
@@ -906,7 +929,7 @@ export const HomeDock = React.memo(({
         }
     }, [picksWorkspaces, sessionType, setSessionType, setWorktreeKey, supportsWorktree]);
 
-    const worktreeOptions = React.useMemo<ModeOption[]>(() => {
+    const worktreeFixedOptions = React.useMemo<ModeOption[]>(() => {
         if (!supportsWorktree && !picksWorkspaces) {
             return [{
                 key: '__none__',
@@ -914,24 +937,51 @@ export const HomeDock = React.memo(({
                 description: `Not supported by ${getHarnessName(agentType)}`,
             }];
         }
-        const options: ModeOption[] = [
+        return [
             ...(canCreateWorktree
                 ? [{ key: '__new__', name: picksWorkspaces ? 'Create New Workspace' : 'Create New Worktree' }]
                 : []),
             // Starting in no workspace means starting in the project's own
             // checkout, which is a place with a name rather than an absence.
             { key: '__none__', name: picksWorkspaces ? 'Main' : 'No worktree' },
-            ...existingWorktrees,
         ];
-        if (
-            worktreeKey
-            && !options.some((option) => option.key === worktreeKey)
-        ) {
-            options.push({ key: worktreeKey, name: worktreeKey });
+    }, [agentType, canCreateWorktree, picksWorkspaces, supportsWorktree]);
+
+    const worktreeExistingOptions = React.useMemo<ModeOption[]>(() => {
+        if (!supportsWorktree && !picksWorkspaces) {
+            return [];
+        }
+        const options = [...existingWorktrees];
+        if (worktreeKey) {
+            const keyNorm = normalizePathComparisonKey(worktreeKey);
+            const matched = options.some((option) =>
+                option.key === worktreeKey || normalizePathComparisonKey(option.key) === keyNorm,
+            );
+            if (!matched) {
+                options.push({
+                    key: worktreeKey,
+                    name: formatWorktreeRelativePath(worktreeKey, resolvedWorktreePath)
+                        ?? formatPathRelativeToHome(worktreeKey, selectedHomeDir),
+                });
+            }
         }
         return options;
-    }, [agentType, canCreateWorktree, existingWorktrees, picksWorkspaces, supportsWorktree, worktreeKey]);
-    const currentWorktree = resolveOption(worktreeOptions, [selectedWorktreeKey]);
+    }, [existingWorktrees, picksWorkspaces, resolvedWorktreePath, selectedHomeDir, supportsWorktree, worktreeKey]);
+
+    const worktreeOptions = React.useMemo<ModeOption[]>(
+        () => [...worktreeFixedOptions, ...worktreeExistingOptions],
+        [worktreeExistingOptions, worktreeFixedOptions],
+    );
+    const matchedSelectedWorktreeKey = React.useMemo(() => {
+        if (selectedWorktreeKey === '__none__' || selectedWorktreeKey === '__new__') {
+            return selectedWorktreeKey;
+        }
+        const keyNorm = normalizePathComparisonKey(selectedWorktreeKey);
+        return worktreeOptions.find((option) =>
+            option.key === selectedWorktreeKey || normalizePathComparisonKey(option.key) === keyNorm,
+        )?.key ?? selectedWorktreeKey;
+    }, [selectedWorktreeKey, worktreeOptions]);
+    const currentWorktree = resolveOption(worktreeOptions, [matchedSelectedWorktreeKey]);
     const availableAgents = React.useMemo<ModeOption[]>(() => (
         listMachineChoiceAvailableAgents(selectedChoice).map((key) => ({
             key,
@@ -1425,10 +1475,20 @@ export const HomeDock = React.memo(({
             };
         }
         const title = picksWorkspaces ? 'Workspace' : 'Worktree';
+        const sections: PickerSection[] = [
+            { key: 'worktree', title, options: worktreeFixedOptions },
+            ...(worktreeExistingOptions.length > 0
+                ? [{
+                    key: 'existing-worktrees',
+                    title: picksWorkspaces ? 'Existing Workspaces' : 'Existing Worktrees',
+                    options: worktreeExistingOptions,
+                }]
+                : []),
+        ];
         return {
             title,
-            sections: [{ key: 'worktree', title, options: worktreeOptions }],
-            selectedKey: selectedWorktreeKey,
+            sections,
+            selectedKey: matchedSelectedWorktreeKey,
             onSelect: (key) => {
                 setSessionType(key === '__none__' ? 'simple' : 'worktree');
                 setWorktreeKey(key === '__none__' || key === '__new__' ? null : key);
